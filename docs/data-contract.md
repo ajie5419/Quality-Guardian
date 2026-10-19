@@ -79,41 +79,24 @@
 
 ## 3. 错误码字典（P0）
 
-### 3.1 现状问题
+### 3.1 当前实现与边界
 
-`response.ts` 只有 `code: 0 / -1` 两个值；`BusinessError.code` 目前是自由字符串。前端无法可靠地按错误类型分级提示（warning / error / notification）。
+标准响应顶层 `code` 为 `0/-1`。`apps/backend/utils/business-error.ts` 的 `businessErrorResponse` 保留业务 HTTP 状态，并将 `BusinessError.code` 放入 `error.code`。`BusinessError` 构造参数在类型上仍接受 string，新增业务代码须引用共享字典，并由 B-EC 约束；不能把门禁通过当作所有响应消费者已正确分级的证明。
 
-### 3.2 目标契约
+### 3.2 字典来源
 
-统一错误码为 **枚举 + 白名单**，前后端共享定义：
-
-```typescript
-// @qgs/shared —— 错误码字典（待建）
-export const ErrorCode = {
-  VALIDATION: 'VALIDATION', // 参数校验失败 → 表单级提示
-  NOT_FOUND: 'NOT_FOUND', // 资源不存在 → 404 语义
-  FORBIDDEN: 'FORBIDDEN', // 无权限 → 403 语义
-  UNAUTHORIZED: 'UNAUTHORIZED', // 未登录/过期 → 跳登录
-  CONFLICT: 'CONFLICT', // 状态冲突/并发 → 刷新后重试
-  BUSINESS: 'BUSINESS', // 通用业务错误 → warning 提示
-  INTERNAL: 'INTERNAL', // 内部错误 → error 提示 + 记录
-} as const;
-```
+错误码与提示分级的唯一实现来源为 [共享错误码字典](../packages/qgs-shared/src/enums/error-code.ts)（`ErrorCode`、`ERROR_UX_LEVEL`、`isErrorCode`），通过 `@qgs/shared` 消费；本文件不维护第二份枚举副本。
 
 ### 3.3 规则
 
 1. `throw new BusinessError(code, message, httpStatus)` 的 `code` **必须是 `ErrorCode` 枚举成员**，禁止自由字符串（`throw new Error('VALIDATION:...')` 已禁止，`BusinessError('任意字符串')` 同样禁止）。
-2. `response.ts` 将 `BusinessError.code` 透传到响应顶层 `code` 字段（现有行为），前端按字典分级：
-   - `VALIDATION` → 表单字段级 warning
-   - `FORBIDDEN` / `UNAUTHORIZED` → 权限类 error + 可能的跳转
-   - `CONFLICT` → 提示用户刷新后重试
-   - 其他 → 通用 error 提示
+2. `businessErrorResponse` 将 `BusinessError.code` 透传到 `error.code`，顶层 `code` 保持 `-1`；前端按共享 `ERROR_UX_LEVEL` 字典分级。字段级校验、登录失效跳转和冲突刷新等交互仍按接口/页面契约处理，不混淆业务错误码与响应状态码。
 3. 新错误码必须加入 `ErrorCode` 字典（集中定义），禁止在业务代码里发明新字符串。
 
-### 3.4 待自动化（P0 门禁）
+### 3.4 已接入的检查
 
-- [ ] 在 `@qgs/shared` 建 `ErrorCode` 枚举
-- [ ] 架构门禁新增规则：`new BusinessError(<非枚举字面量>)` → 拦截（AST 检测）
+- 共享字典已存在；新增错误码先登记，调用方复用字典成员。
+- B-EC 在 `scripts/check-qms-source-rules.mjs` 检查业务错误码，历史债务按既有 baseline 管理。该检查不证明 HTTP 状态、错误转换与前端消费均已正确，仍须验证受影响链路。
 
 ---
 
@@ -124,7 +107,7 @@ export const ErrorCode = {
 1. **响应/请求字段**：camelCase（`responsibleDepartmentId`，不是 `resp_dept_id`）。
 2. **主数据引用成对**：业务表同时存 `name` 快照 + `nameId` canonical 引用（如 `supplierName` + `supplierId`），禁止只存 name 不存 ID（现状个别历史表例外，需治理推进）。
 3. **布尔字段**：`is` / `has` 前缀（`isDeleted`、`isClaim`）。
-4. **时间字段**：`At` 后缀（`createdAt`、`nextCalibrationDate`）。
+4. **时间字段**：使用 `At` 后缀（如 `createdAt`），或 §4.3 的 B-N2 已认可的语义时间命名（如 `nextCalibrationDate`）；禁止为统一后缀擅改既有字段契约。
 5. **避免同义异名**：同一概念在跨表时尽量一致；历史不一致（如 `respDept` vs `responsibleDepartment`）需在治理登记中显式映射，**禁止新增第三套名字**。
 
 ### 4.2 治理登记与命名的关系

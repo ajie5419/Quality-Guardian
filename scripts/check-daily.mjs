@@ -5,118 +5,162 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-const fullChecks = [
-  'pnpm lint',
-  'pnpm run check:type',
-  'pnpm run check:qms-arch',
-  'pnpm run check:docs-drift',
-];
-const proseFiles = new Set([
-  'AGENTS.md',
-  'CHANGELOG.md',
-  'CLAUDE.md',
-  'code_map.md',
-  'CONSTRAINTS.md',
-  'docs/governance-charter.md',
-  'docs/PROJECT_GUIDE.md',
-  'PROGRESS.md',
-  'PROJECT_STATE.md',
-  'README.md',
-]);
 const quote = (value) => `'${value.replaceAll("'", String.raw`'\''`)}'`;
 
+const backendTypecheck = 'pnpm --dir apps/backend exec tsc --noEmit';
+const webTypecheck = 'pnpm --filter @qgs/web-antd run typecheck';
+
+// Owning application/package is resolved before generic configuration names so
+// a config file inside an app still gets that app's typecheck.
+const appOwners = [
+  { kind: '后端', prefix: 'apps/backend/' },
+  { kind: 'Web 前端', prefix: 'apps/web-antd/' },
+  { kind: '小程序', prefix: 'apps/weapp/' },
+];
+
+const genericConfig =
+  /(?:^|\/)(?:package\.json|pnpm-workspace\.yaml|pnpm-lock\.yaml|turbo\.json|lefthook\.ya?ml|tsconfig[^/]*\.json)$/u;
+
+function classifyFile(file) {
+  if (/\.md$/iu.test(file)) return '文档';
+  for (const owner of appOwners) {
+    if (file.startsWith(owner.prefix)) return owner.kind;
+  }
+  if (file.startsWith('packages/')) return '共享包';
+  if (
+    file.startsWith('scripts/') ||
+    file.startsWith('internal/') ||
+    file.startsWith('tools/') ||
+    file.startsWith('.github/') ||
+    genericConfig.test(file) ||
+    /(?:^|\/)[^/]*config\.[^/]+$/u.test(file) ||
+    /\.ya?ml$/iu.test(file)
+  ) {
+    return '工具';
+  }
+  return '未知';
+}
+
 /**
- * Advice only; hooks and CI still execute their mandatory checks.
- * Unknown paths, shared contracts and tooling retain the full recommendation.
+ * Build a plan from the paths Git actually reported. The plan never expands to
+ * a repository-wide lint/type run: unknown ownership is reported as a
+ * limitation for the caller to resolve.
+ *
+ * `options.uncertain` means the caller could not prove the full changed range.
+ * `options.notes` carries caller context such as push-base resolution.
  */
-export function planChecks(files, root = process.cwd(), uncertain = false) {
-  const kinds = new Set();
-  for (const file of files) {
-    if (
-      /(?:^|\/)(?:package\.json|[^/]*config\.[^/]+|[^/]+\.ya?ml|[^/]+\.prisma)$/u.test(
+export function planChecks(files, root = process.cwd(), options = {}) {
+  const { uncertain = false, notes: contextNotes = [] } = options;
+  const notes = [];
+  const note = (text) => {
+    if (!notes.includes(text)) notes.push(text);
+  };
+  for (const text of contextNotes) note(text);
+  note(
+    '验证范围只包含实际观察到的改动路径，不替代项目档案 §7 的提交、hook、CI 和发布门禁。',
+  );
+
+  const kinds = new Set(files.map((file) => classifyFile(file)));
+  const commands = [];
+  const add = (command) => {
+    if (!commands.includes(command)) commands.push(command);
+  };
+  const existing = files.filter((file) => existsSync(path.join(root, file)));
+
+  const webAppChange = files.some(
+    (file) =>
+      file.startsWith('apps/web-antd/') &&
+      !file.startsWith('apps/web-antd/e2e/') &&
+      !/\.md$/iu.test(file),
+  );
+  const sharedQms = files.some(
+    (file) => file.startsWith('packages/qgs-shared/') && !/\.md$/iu.test(file),
+  );
+  const sharedCore = files.some(
+    (file) =>
+      file.startsWith('packages/') &&
+      !file.startsWith('packages/qgs-shared/') &&
+      !/\.md$/iu.test(file),
+  );
+  if (kinds.has('后端') || sharedQms) add(backendTypecheck);
+  // Playwright specs are outside the web app's tsconfig include list.
+  if (webAppChange || sharedQms || sharedCore) add(webTypecheck);
+  const qmsViews = files.some(
+    (file) =>
+      file.startsWith('apps/web-antd/src/views/qms/') && !/\.md$/iu.test(file),
+  );
+  if (
+    kinds.has('后端') ||
+    qmsViews ||
+    files.some((file) =>
+      /^(?:scripts\/(?:check-qms-architecture|qms-)|apps\/backend\/prisma\/schema\.prisma)/u.test(
         file,
-      )
-    ) {
-      kinds.add('工具/共享/配置');
-    } else if (proseFiles.has(file) || /^docs\/.*\.md$/u.test(file)) {
-      kinds.add('文档');
-    } else if (file.startsWith('apps/backend/')) {
-      kinds.add('后端');
-    } else if (file.startsWith('apps/web-antd/')) {
-      kinds.add('Web 前端');
-    } else if (file.startsWith('apps/weapp/')) {
-      kinds.add('小程序');
-    } else {
-      kinds.add('工具/共享/配置');
-    }
-  }
-  const commands = new Set();
-  const notes = [
-    '这是日常反馈建议，不替代项目档案 §7 的提交、hook、CI 和发布门禁。',
-    '请审阅 diff、格式与引用；Markdown 内含可执行配置或脚本时按代码变更运行完整提交门禁。',
-    '本命令未执行 docs-drift，也未判断文档是否漂移。若 check:docs-drift 报 D1 数字漂移，请依次运行：',
-    '  pnpm run docs:sync',
-    '  rtk git diff -- PROJECT_STATE.md',
-    '  pnpm run check:docs-drift',
-    'docs:sync 只更新 PROJECT_STATE.md 的唯一硬数据块，保留人工业务说明；D2/D3 模块地图或缺失文档需按契约人工维护，不能靠数字同步修复。',
-  ];
-  if (uncertain || kinds.has('工具/共享/配置')) {
-    fullChecks.forEach((command) => commands.add(command));
-    if (uncertain)
-      notes.push('没有可用的分支基准，无法确认已提交范围；建议完整检查。');
-  } else if (kinds.size === 1 && kinds.has('文档')) {
-    commands.add('pnpm run check:docs-drift');
-  } else if (kinds.size > 0) {
-    if (kinds.has('后端')) {
-      commands.add('pnpm --dir apps/backend exec tsc --noEmit');
-    }
-    if (kinds.has('Web 前端')) {
-      commands.add('pnpm --filter @qgs/web-antd run typecheck');
-    }
-    if (kinds.has('小程序')) {
-      notes.push(
-        '小程序 typecheck 当前被项目脚本跳过，不能作为验收证据；补开发者工具实测。',
-      );
-    }
-    const formatFiles = files.filter(
-      (file) =>
-        /\.(?:[cm]?[jt]sx?|vue|css|scss|less)$/u.test(file) &&
-        existsSync(path.join(root, file)),
-    );
-    const lintFiles = formatFiles.filter(
-      (file) =>
-        /\.(?:[cm]?[jt]sx?|vue)$/u.test(file) &&
-        existsSync(path.join(root, file)),
-    );
-    if (lintFiles.length > 0) {
-      commands.add(
-        `pnpm exec eslint ${lintFiles.map((file) => quote(file)).join(' ')}`,
-      );
-    }
-    if (formatFiles.length > 0)
-      commands.add(
-        `pnpm exec prettier --check ${formatFiles.map((file) => quote(file)).join(' ')}`,
-      );
-    const vueFiles = formatFiles.filter((file) =>
-      /\.(?:vue|css|scss|less)$/u.test(file),
-    );
-    if (vueFiles.length > 0) {
-      commands.add(
-        `pnpm exec stylelint --allow-empty-input ${vueFiles.map((file) => quote(file)).join(' ')}`,
-      );
-    }
-    commands.add('pnpm run check:qms-arch');
-    commands.add('pnpm run check:docs-drift');
-  }
-  if (files.some((file) => file.startsWith('apps/backend/prisma/'))) {
-    commands.add('pnpm run check:prisma-migration');
-    notes.push('数据库变更还需按数据库契约验证迁移；本命令不会操作数据库。');
-  }
-  if (files.some((file) => /metric/u.test(file))) {
-    commands.add('pnpm run check:metric-governance');
+      ),
+    )
+  ) {
+    add('pnpm run check:qms-arch');
   }
 
-  // Targeted test recommendations for critical business & auth paths
+  const docsFacts = files.filter(
+    (file) =>
+      file === 'PROJECT_STATE.md' ||
+      file === 'code_map.md' ||
+      file === 'package.json' ||
+      /^apps\/backend\/modules\/.*\.ts$/u.test(file) ||
+      /^scripts\/(?:check-docs-drift|sync-project-state)/u.test(file),
+  );
+  if (docsFacts.length > 0) {
+    add('pnpm run check:docs-drift');
+    note('改动触及 PROJECT_STATE/模块事实或文档检查器，运行 docs-drift 验证。');
+  }
+  if (files.includes('PROJECT_STATE.md')) {
+    note(
+      'PROJECT_STATE.md 的唯一硬数据块由 docs:sync 维护；若 check:docs-drift 报 D1 数字漂移，先运行 pnpm run docs:sync，再复核 diff。',
+    );
+  }
+
+  if (files.some((file) => file.startsWith('apps/backend/prisma/'))) {
+    add('pnpm run check:prisma-migration');
+    note('数据库变更还需按数据库契约验证迁移；本命令不会操作数据库。');
+  } else if (
+    files.some((file) => /^scripts\/check-prisma-migration/u.test(file))
+  ) {
+    add('pnpm run check:prisma-migration');
+  }
+  if (files.some((file) => /metric/iu.test(file))) {
+    add('pnpm run check:metric-governance');
+  }
+
+  const lintFiles = existing.filter((file) =>
+    /\.(?:[cm]?[jt]sx?|vue)$/u.test(file),
+  );
+  const formatFiles = existing.filter((file) =>
+    /\.(?:[cm]?[jt]sx?|vue|css|scss|less|json|jsonc|ya?ml|md)$/u.test(file),
+  );
+  if (lintFiles.length > 0) {
+    add(`pnpm exec eslint ${lintFiles.map((file) => quote(file)).join(' ')}`);
+  }
+  if (formatFiles.length > 0) {
+    add(
+      `pnpm exec prettier --check ${formatFiles.map((file) => quote(file)).join(' ')}`,
+    );
+  }
+  const styleFiles = existing.filter((file) =>
+    /\.(?:vue|css|scss|less)$/u.test(file),
+  );
+  if (styleFiles.length > 0) {
+    add(
+      `pnpm exec stylelint --allow-empty-input ${styleFiles.map((file) => quote(file)).join(' ')}`,
+    );
+  }
+
+  for (const file of existing) {
+    if (/^(?:scripts|tools)\/.*\.(?:c|m)?js$/u.test(file)) {
+      add(`node --check ${quote(file)}`);
+    }
+  }
+
+  // Targeted test recommendations for critical business & auth paths.
   const criticalTests = new Set();
   // Include shared and frontend code, but never infer business changes from prose.
   const codeFiles = files.filter((file) =>
@@ -152,6 +196,8 @@ export function planChecks(files, root = process.cwd(), uncertain = false) {
 
   const tests = new Set();
   for (const file of files) {
+    // Playwright specs are exercised through the E2E runner, never root Vitest.
+    if (/(?:^|\/)e2e\//u.test(file)) continue;
     if (!/^(?:apps|packages)\/.*\.(?:ts|vue)$/u.test(file)) continue;
     const candidates = /\.(?:test|spec)\.ts$/u.test(file)
       ? [file]
@@ -163,63 +209,131 @@ export function planChecks(files, root = process.cwd(), uncertain = false) {
       if (existsSync(path.join(root, candidate))) tests.add(candidate);
     }
   }
-
-  // Merge existing critical tests if present on disk
-  for (const crit of criticalTests) {
-    if (existsSync(path.join(root, crit))) {
-      tests.add(crit);
-    }
+  for (const critical of criticalTests) {
+    if (existsSync(path.join(root, critical))) tests.add(critical);
   }
-
-  // Sibling and direct tests
-  if (tests.size > 0)
-    commands.add(
-      `rtk vitest run ${[...tests].map((file) => quote(file)).join(' ')}`,
-    );
-  if (files.some((file) => /scripts\/.*(?:qms|ci-gate)/u.test(file))) {
-    commands.add(
-      'rtk vitest run scripts/check-qms-architecture.test.ts scripts/ci-gate.test.ts',
-    );
-  }
-  if (files.some((file) => /scripts\/check-daily/u.test(file))) {
-    commands.add('rtk vitest run scripts/check-daily.test.mjs');
+  const addTest = (file) => {
+    if (existsSync(path.join(root, file))) tests.add(file);
+  };
+  if (files.some((file) => /^scripts\/check-daily/u.test(file))) {
+    addTest('scripts/check-daily.test.mjs');
   }
   if (
     files.some((file) =>
-      /scripts\/(?:check-docs-drift|sync-project-state)/u.test(file),
+      /^scripts\/(?:run-pre-push|test-pre-push)/u.test(file),
+    ) &&
+    existsSync(path.join(root, 'scripts/test-pre-push.mjs'))
+  ) {
+    add('node --test scripts/test-pre-push.mjs');
+  }
+  if (
+    files.some((file) =>
+      /^scripts\/(?:check-docs-drift|sync-project-state)/u.test(file),
     )
   ) {
-    commands.add('rtk vitest run scripts/check-docs-drift.test.ts');
+    addTest('scripts/check-docs-drift.test.ts');
+  }
+  if (files.some((file) => /^scripts\/check-metric-governance/u.test(file))) {
+    addTest('scripts/check-metric-governance.test.ts');
+  }
+  if (
+    files.some((file) =>
+      /^scripts\/(?:check-qms-architecture|qms-|ci-gate)/u.test(file),
+    )
+  ) {
+    addTest('scripts/check-qms-architecture.test.ts');
+    addTest('scripts/ci-gate.test.ts');
   }
   if (
     files.some((file) =>
       file.startsWith('internal/lint-configs/commitlint-config/'),
     )
   ) {
-    commands.add(
-      'rtk vitest run internal/lint-configs/commitlint-config/index.test.ts',
+    addTest('internal/lint-configs/commitlint-config/index.test.ts');
+  }
+  if (files.some((file) => file.startsWith('.github/'))) {
+    addTest('scripts/ci-gate.test.ts');
+  }
+  if (tests.size > 0) {
+    add(`rtk vitest run ${[...tests].map((file) => quote(file)).join(' ')}`);
+  }
+
+  const e2eFiles = files.filter((file) =>
+    file.startsWith('apps/web-antd/e2e/'),
+  );
+  if (e2eFiles.length > 0) {
+    const scopesBySpec = {
+      'after-sales.spec.ts': 'after-sales',
+      'identity-bridge.spec.ts': 'identity-bridge',
+      'inspection-management.spec.ts': 'inspection-management',
+      'metrology.spec.ts': 'metrology',
+      'quality-loss.spec.ts': 'quality-loss',
+      'supervision.spec.ts': 'supervision',
+      'supplier.spec.ts': 'supplier',
+      'work-order.spec.ts': 'work-order',
+    };
+    const scopes = [
+      ...new Set(e2eFiles.map((file) => scopesBySpec[path.basename(file)])),
+    ].filter(Boolean);
+    // Playwright needs a dedicated authorized environment; keep it advice only.
+    note(
+      scopes.length === e2eFiles.length
+        ? `E2E 变更只在获授权环境执行：${scopes
+            .map((scope) => `QGS_E2E_SCOPE=${scope} pnpm test:e2e`)
+            .join('；')}（不在根 Vitest 范围）。`
+        : 'E2E 辅助文件或跨用例改动影响整个套件：在有容器与浏览器的获授权环境运行 pnpm test:e2e，并核对实际用例数（不在根 Vitest 范围）。',
     );
   }
   if (hasInspectionChainChanges) {
-    notes.push(
+    note(
       '核心报检-检验-NC链路建议关注：报检关单 CAS、关联不合格项及事务副作用定向测试。',
     );
   }
   if (hasAuthChanges || hasDataScopeChanges) {
-    notes.push('涉及认证或数据权限变更，已自动推荐对应定向安全与权限测试。');
+    note('涉及认证或数据权限变更，已自动推荐对应定向安全与权限测试。');
   }
-
-  if (kinds.has('后端') || kinds.has('工具/共享/配置')) {
-    notes.push(
+  if (kinds.has('文档')) {
+    note(
+      '说明文档变更：核对 diff、格式与引用；只有触及事实文件或检查器时才运行 docs-drift。',
+    );
+  }
+  if (kinds.has('共享包')) {
+    note(
+      '共享包变更需覆盖直接消费方（后端、Web、小程序）；小程序 typecheck 当前被项目脚本跳过，不能作为验收证据。',
+    );
+  }
+  if (kinds.has('小程序')) {
+    note(
+      '小程序 typecheck 当前被项目脚本跳过，不能作为验收证据；补开发者工具实测。',
+    );
+  }
+  if (kinds.has('工具')) {
+    note(
+      '工具或配置变更按可直接归属的脚本/测试验证；影响面取决于消费方，本计划不做全量回退。',
+    );
+  }
+  if (kinds.has('后端') || kinds.has('共享包') || kinds.has('工具')) {
+    note(
       '相邻测试只是定位起点；补受影响模块、跨模块契约及认证/权限/并发的定向验证。',
     );
   }
   if (kinds.has('Web 前端') || kinds.has('小程序')) {
-    notes.push(
+    note(
       '在已有获授权环境补桌面/移动端或小程序运行验证；静态检查通过不等于运行验收。',
     );
   }
-  return { kinds: [...kinds], commands: [...commands], notes };
+  const unknown = files.filter((file) => classifyFile(file) === '未知');
+  if (unknown.length > 0) {
+    note(
+      `无法归类的路径：${unknown.slice(0, 5).join('、')}${unknown.length > 5 ? ' 等' : ''}；请人工确认影响面，本计划不做全量回退。`,
+    );
+  }
+  if (uncertain) {
+    note(
+      '未能确认完整改动范围；计划只覆盖实际观察到的路径，不回退到全量 lint/类型检查，请人工复核范围。',
+    );
+  }
+  return { kinds: [...kinds], commands, notes };
 }
 
 export function changedFiles(root, base) {
@@ -417,7 +531,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const help =
         'Usage: pnpm run check:daily [--base <ref>] [--run | --exec] [--no-cache] [--json]\n' +
         '  默认只打印建议，不执行检查。范围含分支差异、暂存、未暂存和未跟踪文件。\n' +
-        '  --run / --exec: 按推荐顺序执行命令，CLI 不跨进程复用，依赖/工具/环境稳定性不可证明。\n' +
+        '  --run / --exec: 按计划顺序执行命令，CLI 不跨进程复用，依赖/工具/环境稳定性不可证明。\n' +
         '  --no-cache:     强制重新执行全部检查，不使用同快照缓存。\n' +
         '  --json:         输出单个 JSON 对象，子进程日志收集在结果内。\n';
       process.stdout.write(json ? `${JSON.stringify({ help })}\n` : help);
@@ -455,7 +569,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 
     const root = process.cwd();
     const { files, reference } = changedFiles(root, baseRef);
-    const plan = planChecks(files, root, !reference);
+    const plan = planChecks(files, root, { uncertain: !reference });
 
     if (!json)
       process.stdout.write(

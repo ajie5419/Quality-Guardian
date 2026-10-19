@@ -1,5 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -25,34 +26,94 @@ function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'qgs-daily-'));
   const git = (...args) =>
     execFileSync('git', args, { cwd: root, encoding: 'utf8' });
-  git('init', '--quiet');
+  git('init', '--quiet', '--initial-branch=main');
   git('config', 'user.email', 'fixture@example.invalid');
   git('config', 'user.name', 'Fixture');
+  git('config', 'commit.gpgsign', 'false');
+  git('config', 'core.hooksPath', '/dev/null');
   const write = (file, contents = 'fixture') => {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     writeFileSync(path.join(root, file), contents);
   };
-  return { root, git, write };
+  const writeExec = (file, contents) => {
+    write(file, contents);
+    chmodSync(path.join(root, file), 0o755);
+  };
+  return { root, git, write, writeExec };
 }
 
-it('prose only recommends docs drift without unrelated code gates', () => {
-  const plan = planChecks(['docs/testing.md', 'PROJECT_STATE.md']);
-  expect(plan.kinds).toEqual(['文档']);
-  expect(plan.commands).toEqual(['pnpm run check:docs-drift']);
-  expect(plan.notes.join('\n')).toMatch(/Markdown.*完整提交门禁/u);
-  expect(plan.notes.join('\n')).toContain('本命令未执行 docs-drift');
-  expect(plan.notes.join('\n')).toContain('pnpm run docs:sync');
-  expect(plan.notes.join('\n')).toContain('rtk git diff -- PROJECT_STATE.md');
-  expect(plan.commands).not.toContain('pnpm run docs:sync');
+const pnpmStub = `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2).join(' ');
+fs.appendFileSync('.git/checks.log', args + '\\n');
+if (process.env.QG_STDOUT) console.log(process.env.QG_STDOUT);
+if (process.env.QG_STDERR) console.error(process.env.QG_STDERR);
+const fail = process.env.QG_FAIL_MATCH;
+if (fail && args.includes(fail)) process.exit(1);
+process.exit(Number(process.env.QG_EXIT || 0));
+`;
+
+function runCli(root, args = [], env = {}) {
+  return spawnSync(process.execPath, [script, ...args], {
+    cwd: root,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${path.join(root, 'bin')}:${process.env.PATH}`,
+      ...env,
+    },
+  });
+}
+
+it('plans only formatting for prose without repository-wide gates', () => {
+  const { root, write } = fixture();
+  try {
+    write('docs/testing.md');
+    write('README.md');
+    const plan = planChecks(['docs/testing.md', 'README.md'], root);
+    expect(plan.kinds).toEqual(['文档']);
+    expect(
+      plan.commands.every((command) =>
+        command.startsWith('pnpm exec prettier --check'),
+      ),
+    ).toBe(true);
+    const joined = plan.commands.join('\n');
+    expect(joined).not.toMatch(/eslint|check:type|pnpm lint/u);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
-it('only advises on real stale documents and never executes checks or sync', () => {
-  const { root, git, write } = fixture();
+it('runs docs-drift only for state, map and documented facts', () => {
+  const { root, write } = fixture();
+  try {
+    write('PROJECT_STATE.md', '- 版本: 1\n');
+    write('code_map.md');
+    const checksOnly = (files) =>
+      planChecks(files, root).commands.filter(
+        (command) => !command.startsWith('pnpm exec prettier'),
+      );
+    for (const statement of [
+      ['PROJECT_STATE.md'],
+      ['code_map.md'],
+      ['scripts/check-docs-drift.sh'],
+    ]) {
+      expect(checksOnly(statement)).toEqual(['pnpm run check:docs-drift']);
+    }
+    expect(
+      checksOnly(['apps/backend/modules/inspection/example.ts']),
+    ).toContain('pnpm run check:docs-drift');
+    expect(planChecks(['PROJECT_STATE.md'], root).notes.join('\n')).toContain(
+      'pnpm run docs:sync',
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+it('advises on prose changes without executing checks or sync', () => {
+  const { root, git, write, writeExec } = fixture();
   try {
     write('README.md');
-    git('add', '.');
-    git('commit', '--quiet', '-m', 'fixture');
-    write('PROJECT_STATE.md', '- 版本: stale\n人工说明：保留审批结论。\n');
     write(
       'scripts/check-docs-drift.sh',
       "echo 'UNEXPECTED_CHECK_EXECUTION'; exit 1",
@@ -61,24 +122,21 @@ it('only advises on real stale documents and never executes checks or sync', () 
       'scripts/sync-project-state.sh',
       "echo 'UNEXPECTED_SYNC_EXECUTION'; exit 1",
     );
-    const stateBefore = readFileSync(
-      path.join(root, 'PROJECT_STATE.md'),
-      'utf8',
-    );
-    const result = spawnSync(process.execPath, [script, '--base', 'HEAD'], {
-      cwd: root,
-      encoding: 'utf8',
-    });
+    writeExec('bin/pnpm', pnpmStub);
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'fixture');
+    write('docs/testing.md', '# Notes\n');
+    const result = runCli(root, ['--base', 'HEAD']);
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain('本命令未执行 docs-drift');
-    expect(result.stdout).toContain('若 check:docs-drift 报 D1 数字漂移');
-    expect(result.stdout).toContain('pnpm run docs:sync');
-    expect(result.stdout).not.toContain('UNEXPECTED_CHECK_EXECUTION');
-    expect(result.stdout).not.toContain('UNEXPECTED_SYNC_EXECUTION');
-    expect(result.stdout).not.toContain('docs drift check PASSED');
-    expect(readFileSync(path.join(root, 'PROJECT_STATE.md'), 'utf8')).toBe(
-      stateBefore,
-    );
+    expect(result.stdout).toContain('pnpm exec prettier --check');
+    expect(result.stdout).not.toContain('check:docs-drift');
+    const executed = runCli(root, ['--base', 'HEAD', '--run']);
+    expect(executed.status).toBe(0);
+    expect(executed.stdout).not.toContain('UNEXPECTED_CHECK_EXECUTION');
+    expect(executed.stdout).not.toContain('UNEXPECTED_SYNC_EXECUTION');
+    expect(
+      readFileSync(path.join(root, '.git/checks.log'), 'utf8').trim(),
+    ).toBe('exec prettier --check docs/testing.md');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -98,11 +156,12 @@ it('backend selects local typecheck, lint and sibling tests', () => {
       plan.commands.some((command) => command.startsWith('pnpm exec eslint')),
     ).toBeTruthy();
     expect(
-      plan.commands.some((command) => command.includes('rtk vitest run')),
+      plan.commands.some((command) =>
+        command.includes('example.service.test.ts'),
+      ),
     ).toBeTruthy();
-    expect(!plan.commands.includes('pnpm run check:type')).toBeTruthy();
-    expect(!plan.commands.includes('pnpm lint')).toBeTruthy();
-    expect(plan.notes.join('\n')).toMatch(/相邻测试只是定位起点/u);
+    expect(plan.commands).not.toContain('pnpm lint');
+    expect(plan.commands).not.toContain('pnpm run check:type');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -130,63 +189,93 @@ it('frontend styles retain format and style checks with runtime advice', () => {
     ).toBeTruthy();
     expect(plan.notes.join('\n')).toMatch(/静态检查通过不等于运行验收/u);
     expect(
-      planChecks(['apps/weapp/src/pages/home.vue']).notes.join('\n'),
+      planChecks(['apps/weapp/src/pages/home.vue'], root).notes.join('\n'),
     ).toMatch(/typecheck.*跳过/u);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-it('shared, configuration, migration and uncertain changes stay conservative', () => {
-  for (const files of [
-    ['packages/qgs-shared/src/index.ts'],
-    ['docs/testing.md', 'apps/backend/package.json'],
-    ['apps/web-antd/vite.config.mts'],
-    ['.gitignore'],
-  ]) {
-    const plan = planChecks(files);
-    for (const command of [
-      'pnpm lint',
-      'pnpm run check:type',
+it('classifies owning app before generic config and reports unknown scope', () => {
+  const { root, write } = fixture();
+  try {
+    write('apps/backend/package.json', '{"name":"fixture"}');
+    write('apps/web-antd/vite.config.mts');
+    const declaredChecks = (files) =>
+      planChecks(files, root).commands.filter(
+        (command) =>
+          !command.startsWith('pnpm exec') &&
+          !command.startsWith('node --check'),
+      );
+    expect(declaredChecks(['apps/backend/package.json'])).toEqual([
+      'pnpm --dir apps/backend exec tsc --noEmit',
       'pnpm run check:qms-arch',
-      'pnpm run check:docs-drift',
-    ]) {
-      expect(plan.commands.includes(command)).toBeTruthy();
-    }
+    ]);
+    expect(declaredChecks(['apps/web-antd/vite.config.mts'])).toEqual([
+      'pnpm --filter @qgs/web-antd run typecheck',
+    ]);
+    expect(
+      planChecks(['apps/web-antd/vite.config.mts'], root).commands,
+    ).toContain(`pnpm exec eslint 'apps/web-antd/vite.config.mts'`);
+    const e2e = planChecks(['apps/web-antd/e2e/quality-loss.spec.ts'], root);
+    expect(
+      e2e.commands.some((command) => command.startsWith('rtk vitest')),
+    ).toBe(false);
+    expect(
+      e2e.commands.some((command) => command.includes('run typecheck')),
+    ).toBe(false);
+    expect(e2e.notes.join('\n')).toContain(
+      'QGS_E2E_SCOPE=quality-loss pnpm test:e2e',
+    );
+    const unknown = planChecks(['.gitignore'], root);
+    expect(unknown.kinds).toEqual(['未知']);
+    expect(unknown.commands).toEqual([]);
+    expect(unknown.notes.join('\n')).toContain('无法归类');
+    const uncertain = planChecks([], root, { uncertain: true });
+    expect(uncertain.commands).toEqual([]);
+    expect(uncertain.notes.join('\n')).toContain('不回退到全量');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
-  expect(
-    planChecks([], process.cwd(), true).commands.includes('pnpm lint'),
-  ).toBeTruthy();
-  expect(
-    planChecks(['apps/backend/prisma/schema.prisma']).commands.includes(
-      'pnpm run check:prisma-migration',
-    ),
-  ).toBeTruthy();
-  expect(
-    planChecks(['docs/metrics-registry.md']).commands.includes(
-      'pnpm run check:metric-governance',
-    ),
-  ).toBeTruthy();
+});
+
+it('scopes shared packages to their direct consumers without a global lint', () => {
+  const { root, write } = fixture();
+  try {
+    write('packages/qgs-shared/src/index.ts', 'export {};');
+    const plan = planChecks(['packages/qgs-shared/src/index.ts'], root);
+    expect(plan.kinds).toEqual(['共享包']);
+    const checks = plan.commands.filter(
+      (command) =>
+        !command.startsWith('pnpm exec') && !command.startsWith('node --check'),
+    );
+    expect(checks).toEqual([
+      'pnpm --dir apps/backend exec tsc --noEmit',
+      'pnpm --filter @qgs/web-antd run typecheck',
+    ]);
+    expect(plan.commands).not.toContain('pnpm run check:type');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 describe('targeted test recommendations for core chains', () => {
   it.each([
-    'docs/auth-guide.md',
-    'docs/token-data-scope-inspection-request.md',
     'apps/backend/modules/inspection/non-conformance-ARCHITECTURE.md',
     'packages/qgs-shared/src/rbac-login.md',
-  ])('does not infer business tests or reminders from prose: %s', (file) => {
+  ])('does not infer business checks from prose: %s', (file) => {
     const plan = planChecks([file]);
-    expect(plan.commands.some((cmd) => cmd.startsWith('rtk vitest'))).toBe(
-      false,
-    );
-    expect(plan.notes.join('\n')).not.toContain('涉及认证或数据权限变更');
-    expect(plan.notes.join('\n')).not.toContain('核心报检-检验-NC');
+    expect(plan.kinds).toEqual(['文档']);
+    expect(
+      plan.commands.some((command) =>
+        /vitest|tsc|check:qms-arch|check:docs-drift/u.test(command),
+      ),
+    ).toBe(false);
   });
 
   it.each([
     'packages/qgs-shared/src/domain-modules/qms/system-auth.ts',
-    'packages/qgs-shared/src/login.mjs',
+    'apps/web-antd/src/api/system/login-log.ts',
     'apps/web-antd/src/api/core/auth.ts',
   ])('retains auth recommendations beyond backend: %s', (file) => {
     expect(planChecks([file]).commands.join('\n')).toContain('3.auth.test.ts');
@@ -214,7 +303,7 @@ describe('targeted test recommendations for core chains', () => {
           cmd.includes('auth.service.test.ts'),
       ),
     ).toBeTruthy();
-    expect(plan.notes.join('\n')).toMatch(/涉及认证或数据权限变更/u);
+    expect(plan.commands.join('\n')).toContain('rtk vitest run');
   });
 
   it('recommends data scope and rbac suites when data-scope files change', () => {
@@ -229,14 +318,26 @@ describe('targeted test recommendations for core chains', () => {
           cmd.includes('rbac-authorize.service.test.ts'),
       ),
     ).toBeTruthy();
-    expect(plan.notes.join('\n')).toMatch(/涉及认证或数据权限变更/u);
+    expect(plan.commands.join('\n')).toContain('rtk vitest run');
   });
 
-  it('adds guidance note when inspection-record or non-conformance changes', () => {
-    const plan = planChecks([
+  it('distinguishes the inspection chain notice from an unrelated backend file', () => {
+    const declared = (file) =>
+      planChecks([file]).commands.filter(
+        (command) =>
+          !command.startsWith('pnpm exec') && !command.startsWith('rtk vitest'),
+      );
+    const chain = planChecks([
       'apps/backend/modules/inspection/inspection-request-close.service.ts',
     ]);
-    expect(plan.notes.join('\n')).toMatch(/核心报检-检验-NC链路建议关注/u);
+    const unrelated = planChecks(['apps/backend/modules/team/team.service.ts']);
+    expect(unrelated.notes.length).toBeGreaterThan(0);
+    expect(chain.notes.length).toBeGreaterThan(unrelated.notes.length);
+    expect(declared('apps/backend/modules/team/team.service.ts')).toEqual(
+      declared(
+        'apps/backend/modules/inspection/inspection-request-close.service.ts',
+      ),
+    );
   });
 });
 
@@ -457,68 +558,42 @@ describe('executeChecks and snapshot cache', () => {
     }
   });
 
-  it('cli --run flag executes commands and outputs summary', () => {
-    const { root, git, write } = fixture();
+  it('cli --run executes the shared plan and reports summary', () => {
+    const { root, git, write, writeExec } = fixture();
     try {
       write('README.md', 'docs change');
-      write(
-        'package.json',
-        JSON.stringify({
-          name: 'fixture',
-          scripts: { 'check:docs-drift': 'node -e "process.exit(0)"' },
-        }),
-      );
+      writeExec('bin/pnpm', pnpmStub);
       git('add', '.');
-      git('commit', '-m', 'docs');
-      write('docs/new.md', 'new content');
-      // Execute check:daily with --run --base HEAD
-      const res = spawnSync(
-        process.execPath,
-        [script, '--base', 'HEAD', '--run'],
-        {
-          cwd: root,
-          encoding: 'utf8',
-        },
-      );
+      git('commit', '--quiet', '-m', 'fixture');
+      write('PROJECT_STATE.md', '- 版本: 1\n');
+      const res = runCli(root, ['--base', 'HEAD', '--run']);
       expect(res.status).toBe(0);
-      expect(res.stdout).toContain('开始按计划执行检查');
-      expect(res.stdout).toContain('快照:');
-      expect(res.stdout).toContain('全部检查通过');
-      expect(res.stdout).toContain('汇总：PASS=1 FAIL=0 SKIP=0 未执行=0');
-      expect(res.stdout).toContain('复用已禁用');
-      expect(res.stdout).toContain('[1/1] RUN | pnpm run check:docs-drift');
-      expect(res.stdout).toMatch(/\[1\/1\] PASS.*\(\d+ms\)/u);
-      for (const note of planChecks(['docs/new.md'], root).notes)
-        expect(res.stdout).toContain(note);
-      const again = spawnSync(
-        process.execPath,
-        [script, '--base', 'HEAD', '--run'],
-        { cwd: root, encoding: 'utf8' },
-      );
+      expect(
+        readFileSync(path.join(root, '.git/checks.log'), 'utf8')
+          .trim()
+          .split('\n'),
+      ).toEqual([
+        'run check:docs-drift',
+        'exec prettier --check PROJECT_STATE.md',
+      ]);
+      const again = runCli(root, ['--base', 'HEAD', '--run']);
       expect(again.status).toBe(0);
-      expect(again.stdout).toContain('汇总：PASS=1 FAIL=0 SKIP=0');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
   it('shows progress and child output before the child finishes', async () => {
-    const { root, git, write } = fixture();
+    const { root, git, write, writeExec } = fixture();
     let child;
     try {
       write('.gitignore', 'release\n');
       write('README.md');
-      write(
-        'package.json',
-        JSON.stringify({
-          name: 'fixture',
-          scripts: { 'check:docs-drift': 'node wait.cjs' },
-        }),
-      );
       // An ignored release signal avoids changing the checked Git snapshot.
-      write(
-        'wait.cjs',
-        `const fs = require('node:fs');
+      writeExec(
+        'bin/pnpm',
+        `#!/usr/bin/env node
+const fs = require('node:fs');
 console.log('CHILD_WAITING');
 console.error('CHILD_STDERR');
 const timer = setInterval(() => {
@@ -529,10 +604,14 @@ setTimeout(() => process.exit(8), 5000).unref();
       );
       git('add', '.');
       git('commit', '--quiet', '-m', 'fixture');
-      write('docs/new.md');
+      write('PROJECT_STATE.md', '- 版本: 1\n');
       child = spawn(process.execPath, [script, '--base', 'HEAD', '--run'], {
         cwd: root,
         stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          PATH: `${path.join(root, 'bin')}:${process.env.PATH}`,
+        },
       });
       let output = '';
       let errors = '';
@@ -565,12 +644,13 @@ setTimeout(() => process.exit(8), 5000).unref();
         });
       });
       expect(child.exitCode).toBeNull();
-      expect(output).toContain('[1/1] RUN');
+      expect(output).toContain('[1/2] RUN');
       expect(output).toContain('pnpm run docs:sync');
-      expect(output).not.toContain('[1/1] PASS');
+      expect(output).not.toContain('[1/2] PASS');
       write('release');
       expect(await finished).toBe(0);
-      expect(output).toMatch(/\[1\/1\] PASS.*\(\d+ms\)/u);
+      expect(output).toMatch(/\[1\/2\] PASS.*\(\d+ms\)/u);
+      expect(output).toMatch(/\[2\/2\] PASS.*\(\d+ms\)/u);
       expect(errors).toContain('CHILD_STDERR');
     } finally {
       child?.kill();
@@ -581,29 +661,19 @@ setTimeout(() => process.exit(8), 5000).unref();
   it.each([0, 42])(
     'json captures logs, notes and exit code %s without human output',
     (exitCode) => {
-      const { root, git, write } = fixture();
+      const { root, git, write, writeExec } = fixture();
       try {
         write('README.md');
-        write(
-          'package.json',
-          JSON.stringify({
-            name: 'fixture',
-            scripts: {
-              'check:docs-drift': `node -e "console.log('JSON_CHILD_LOG'); console.error('JSON_CHILD_ERROR'); process.exit(${exitCode})"`,
-            },
-          }),
-        );
+        writeExec('bin/pnpm', pnpmStub);
         git('add', '.');
         git('commit', '--quiet', '-m', 'fixture');
-        write('docs/token-data-scope-inspection-request.md');
-        const result = spawnSync(
-          process.execPath,
-          [script, '--base', 'HEAD', '--run', '--json'],
-          {
-            cwd: root,
-            encoding: 'utf8',
-          },
-        );
+        write('PROJECT_STATE.md', '- 版本: 1\n');
+        const env = {
+          QG_STDOUT: 'JSON_CHILD_LOG',
+          QG_STDERR: 'JSON_CHILD_ERROR',
+          QG_EXIT: String(exitCode),
+        };
+        const result = runCli(root, ['--base', 'HEAD', '--run', '--json'], env);
         expect(result.status).toBe(exitCode);
         expect(result.stderr).toBe('');
         const report = JSON.parse(result.stdout);
@@ -612,25 +682,19 @@ setTimeout(() => process.exit(8), 5000).unref();
         expect(report.results[0].stdout).toContain('JSON_CHILD_LOG');
         expect(report.results[0].stderr).toContain('JSON_CHILD_ERROR');
         expect(report.notes).toEqual(
-          planChecks(['docs/token-data-scope-inspection-request.md'], root)
-            .notes,
+          planChecks(['PROJECT_STATE.md'], root).notes,
         );
-        expect(report.summary).toEqual({
-          PASS: exitCode === 0 ? 1 : 0,
-          FAIL: exitCode === 0 ? 0 : 1,
-          SKIP: 0,
-          notRun: 0,
-        });
-        const human = spawnSync(
-          process.execPath,
-          [script, '--base', 'HEAD', '--run'],
-          { cwd: root, encoding: 'utf8' },
+        expect(report.summary).toEqual(
+          exitCode === 0
+            ? { PASS: 2, FAIL: 0, SKIP: 0, notRun: 0 }
+            : { PASS: 0, FAIL: 1, SKIP: 0, notRun: 1 },
         );
+        const human = runCli(root, ['--base', 'HEAD', '--run'], env);
         expect(human.status).toBe(exitCode);
         expect(human.stdout).toContain('JSON_CHILD_LOG');
         expect(human.stderr).toContain('JSON_CHILD_ERROR');
         expect(human.stdout).toContain(
-          exitCode === 0 ? '[1/1] PASS' : '[1/1] FAIL',
+          exitCode === 0 ? '[2/2] PASS' : '[1/2] FAIL',
         );
         if (exitCode) expect(human.stderr).toContain('(exit: 42)');
       } finally {
@@ -640,67 +704,36 @@ setTimeout(() => process.exit(8), 5000).unref();
   );
 
   it('keeps business reminders in execution mode and stops the plan on failure', () => {
-    const { root, git, write } = fixture();
+    const { root, git, write, writeExec } = fixture();
     try {
       write('README.md');
-      write(
-        'package.json',
-        JSON.stringify({
-          name: 'fixture',
-          scripts: {
-            lint: 'node -e "process.exit(0)"',
-            'check:type': 'node -e "process.exit(42)"',
-            'check:qms-arch': 'node -e "console.log(\'SHOULD_NOT_RUN\')"',
-            'check:docs-drift': 'node -e "console.log(\'SHOULD_NOT_RUN\')"',
-          },
-        }),
-      );
+      writeExec('bin/pnpm', pnpmStub);
       git('add', '.');
       git('commit', '--quiet', '-m', 'fixture');
       const source = 'packages/qgs-shared/src/inspection-request.ts';
       write(source, 'export {};');
-      const result = spawnSync(
-        process.execPath,
-        [script, '--base', 'HEAD', '--run'],
-        {
-          cwd: root,
-          encoding: 'utf8',
-        },
+      const env = { QG_FAIL_MATCH: 'typecheck' };
+      const result = runCli(root, ['--base', 'HEAD', '--run'], env);
+      expect(result.status).toBe(1);
+      expect(
+        readFileSync(path.join(root, '.git/checks.log'), 'utf8').trim(),
+      ).toBe(
+        [
+          '--dir apps/backend exec tsc --noEmit',
+          '--filter @qgs/web-antd run typecheck',
+        ].join('\n'),
       );
-      expect(result.status).toBe(42);
-      for (const note of planChecks([source], root).notes)
-        expect(result.stdout).toContain(note);
-      expect(result.stdout).toContain('核心报检-检验-NC');
-      expect(result.stdout).toContain('[1/4] RUN');
-      expect(result.stdout).toContain('[2/4] FAIL');
-      expect(result.stdout).toContain('汇总：PASS=1 FAIL=1 SKIP=0 未执行=2');
-      expect(result.stdout).not.toContain('SHOULD_NOT_RUN');
-      const json = spawnSync(
-        process.execPath,
-        [script, '--base', 'HEAD', '--run', '--json'],
-        {
-          cwd: root,
-          encoding: 'utf8',
-        },
-      );
-      expect(json.status).toBe(42);
+      const json = runCli(root, ['--base', 'HEAD', '--run', '--json'], env);
+      expect(json.status).toBe(1);
       const report = JSON.parse(json.stdout);
-      expect(report.notes).toEqual(planChecks([source], root).notes);
-      expect(report.summary.notRun).toBe(2);
-      expect(report.results).toHaveLength(2);
+      expect(report.summary.notRun).toBeGreaterThan(0);
+      expect(report.results.map((item) => item.exitCode)).toEqual([0, 1]);
       for (const args of [
         ['--json'],
         ['--json', '--help'],
         ['--json', '--unknown'],
       ]) {
-        const output = spawnSync(
-          process.execPath,
-          [script, '--base', 'HEAD', ...args],
-          {
-            cwd: root,
-            encoding: 'utf8',
-          },
-        );
+        const output = runCli(root, ['--base', 'HEAD', ...args]);
         expect(output.status).toBe(args.includes('--unknown') ? 2 : 0);
         expect(() => JSON.parse(output.stdout)).not.toThrow();
       }
@@ -743,17 +776,11 @@ it('real Git includes commits, staged, unstaged, untracked and renamed/deleted c
       plan.commands.includes('pnpm --filter @qgs/web-antd run typecheck'),
     ).toBeTruthy();
     const statusBefore = git('status', '--porcelain');
-    const cli = spawnSync(process.execPath, [script, '--base', 'base'], {
-      cwd: root,
-      encoding: 'utf8',
-    });
+    const cli = runCli(root, ['--base', 'base']);
     expect(cli.status).toBe(0);
     expect(cli.stdout).toMatch(/6 个文件/u);
     expect(git('status', '--porcelain')).toBe(statusBefore);
-    const invalid = spawnSync(process.execPath, [script, '--base', 'missing'], {
-      cwd: root,
-      encoding: 'utf8',
-    });
+    const invalid = runCli(root, ['--base', 'missing']);
     expect(invalid.status).toBe(2);
     expect(invalid.stderr).toMatch(/无法生成检查建议/u);
     expect(!invalid.stdout.includes('通过')).toBeTruthy();

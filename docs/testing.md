@@ -1,5 +1,7 @@
 # 测试标准
 
+> 验证范围、授权与提交边界以 [项目档案 §0](PROJECT_GUIDE.md#0-任务范围与执行边界) 和 [§7](PROJECT_GUIDE.md#7-常用命令与提交门禁从仓库根执行) 为准；本页只维护测试分层、文件位置与 E2E 运行细节。
+
 ## 测试框架
 
 单元测试用 Vitest，版本以 workspace catalog 为准，当前配置在仓库根 `vitest.config.ts`。Web E2E 用仓库已声明的 Playwright，正式配置在 `apps/web-antd/playwright.config.ts`。
@@ -7,7 +9,7 @@
 ## 运行命令
 
 ```bash
-rtk vitest run apps/backend                              # 后端全量
+rtk vitest run apps/backend                              # 后端全量（明确需要时）
 rtk vitest run apps/backend/modules/supplier/supplier.service.test.ts  # 定向
 pnpm exec vitest --watch                                 # 监听模式
 rtk vitest run scripts/e2e/safety.test.mjs                 # 隔离环境守卫的纯函数测试
@@ -28,85 +30,70 @@ modules/supplier/
 
 ## 什么需要测试
 
-1. **Service 层的业务逻辑** — 尤其是条件分支、计算、状态流转
+1. **Service 层的业务逻辑** — 条件分支、计算、状态流转、幂等与权限边界
 2. **纯函数工具** — 数据转换、格式化、校验函数
-3. **复杂查询构建** — where 条件拼装逻辑
+3. **复杂查询构建** — where/scope 条件拼装，以及最终读写是否应用了范围
+4. **薄路由承载的行为** — 认证、校验或错误映射若实际落在路由层，按其逻辑补测试，或由 service、集成测试覆盖
 
-## 什么不需要测试
+## 什么不需要单独测试
 
 1. 简单的 CRUD 透传（Prisma 本身已测过）
-2. API 路由文件（通过集成测试或手动验证）
-3. 类型定义和常量
+2. 无行为的类型声明和常量（带取值约束的校验函数按纯函数处理）
 
-## 测试编写模式
+不为满足数量补测试，也不把“API 路由文件”整体列为免测：是否测试由该文件是否承载分支、授权或数据转换决定。
 
-```typescript
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import prisma from '~/utils/prisma';
+## 测试编写要点
 
-vi.mock('~/utils/prisma', () => ({
-  default: {
-    tableName: {
-      findMany: vi.fn(),
-      count: vi.fn(),
-    },
-  },
-}));
+- mock 只替代外部 I/O 边界（Prisma、网络、时钟），不替代被测逻辑本身。
+- 断言可观察行为：返回值或抛出错误的结构、状态流转、调用次数与关键参数；拒绝路径同时断言“未写入”。
+- 不要用 mock 回声充数（例如让 mock 返回某个值后只断言结果等于该值），也不复制实现细节做断言。
+- 需要 Prisma 时在同文件 `vi.mock('~/utils/prisma', …)`（CONSTRAINTS B-TEST3），但断言仍针对 service 行为。
 
-describe('ServiceName', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('should do something specific', async () => {
-    vi.mocked(prisma.tableName.findMany).mockResolvedValue([]);
-    const result = await ServiceName.method();
-    expect(result).toEqual(expected);
-  });
-});
-```
+真实公开服务的测试样板和必测边界见 [日常开发指引](development-workflow.md#测试最小样板)，事务、CAS 与关联写入的参考用例也在该节列出。
 
 ## 硬规则
 
-1. **单元测试** mock 数据库，不连真实 DB；**隔离 Web E2E** 必须使用真实 MySQL/Redis，不得 mock 业务响应或改用共享开发/生产数据库。
-2. 每个 test case 只验证一个行为
-3. 测试描述用英文，写清楚 input → output
-4. 新增业务逻辑必须附带测试，纯重构不要求
+1. 新增业务逻辑必须附带行为测试，纯重构不要求；测试文件位置、同目录命名、Prisma mock 与数据库隔离红线见 CONSTRAINTS.md 的“测试位置与隔离”。
+2. 每个 test case 只验证一个行为；测试描述用英文写清 input → output。
+3. 不为满足数量或流程补测试，也不为恢复门禁删除有效用例、放宽业务预期或掩盖失败。
 
-报检创建、检验完成与关联不合格项的样板、事务和权限反例清单见 [日常开发指引](development-workflow.md)。日常推荐检查先运行 `pnpm run check:daily`；输出仅为建议，不能代替提交门禁。
+报检创建、检验完成与关联不合格项的样板、事务和权限反例清单见 [日常开发指引](development-workflow.md)。
 
-## Web 核心业务 E2E 与长期执行要求
+## Web 核心业务 E2E
 
-按用户 2026-10-08 新授权，每次修改或新增都必须评估影响，补齐或更新受影响 E2E 并实际执行根 `pnpm test:e2e`。代码改动至少执行桌面 Web 核心业务套件；新增入口、权限或状态路径必须增加对应 UI 操作与落库断言。纯文档或没有运行行为变化的改动也记录 E2E 执行和结果。仅解释/调查/审查且没有修改仍保持只读。资源缺失、配置错误、服务未就绪、seed 失败或用例失败均明确未验收，不能用单测/静态检查/旧结果替代，更不能静默 skip。
+E2E 验证真实浏览器、后端与数据库上的业务闭环。执行范围按项目档案 §7 选择；新增入口、权限或状态路径时，覆盖对应 UI 操作与持久化结果。
 
-当前桌面套件为 44 例：报检 20 例（登录 3 例基础场景、5 例核心业务、12 例报检分支）、售后 4 例（成功闭环、权限隔离、分类/版本异常、丢失响应后重试）、计量 6 例（台账、借还两阶段、停用/超期拒绝、只读写权限、检定计划、弱网/并发）、监督 6 例（项目登记/编辑/软删、计划任务与日报完成、整改验证关闭、创建者及角色拒绝、终态非法写拒绝、延迟重试/同键冲突/并发幂等）及供应商独立治理 8 例（生命周期与原ID恢复、三种外协模式类别与身份策略、角色与部门数据隔离、版本并发与丢失更新防护、丢响应重试与同名防重、外协专属角色类别守卫）。状态以 [统一验收报告](web-e2e-verification.md) 的当前源码实测为准，完整路径见 [覆盖矩阵](web-e2e-business-coverage.md)。业务成功写入必须走 UI；seed 只初始化角色、权限、部门、主数据、菜单等前置条件，不生成被测报检/派工/检验/不合格/售后/计量/监督/供应商记录。非法参数及越权拒绝可使用真实 HTTP，不能代替成功闭环的 UI 操作。
-
-本任务真实 E2E 检出的业务 BUG 必须及时最小根因修复、补局部单测、保留原断言复验并登记前后证据；未复验不得称已修复。授权不外扩到生产操作或无关重构。项目规则以 [项目档案第 7 节](PROJECT_GUIDE.md#7-常用命令与提交门禁从仓库根执行) 为准。本批不接 CI、不含移动端或微信小程序。
+可用 `QGS_E2E_SCOPE` 选择套件，不带 scope 时运行全部用例。预期用例清单由 `scripts/e2e/run.mjs` 维护，本页不复制数量；新增或删除用例时同步更新该清单和覆盖矩阵，不能删除用例或放宽断言来取得通过。
 
 ```bash
-pnpm test:e2e                                    # 全部58例
-QGS_E2E_SCOPE=inspection pnpm test:e2e            # 报检20例
-QGS_E2E_SCOPE=inspection-branches pnpm test:e2e   # 报检分支12例
-QGS_E2E_SCOPE=inspection-management pnpm test:e2e # 检验管理补齐4例
-QGS_E2E_SCOPE=after-sales pnpm test:e2e           # 售后4例
-QGS_E2E_SCOPE=metrology pnpm test:e2e             # 计量6例
-QGS_E2E_SCOPE=metrology-risk pnpm test:e2e        # 借还与检定计划2例
-QGS_E2E_SCOPE=metrology-ledger pnpm test:e2e      # 台账1例
-QGS_E2E_SCOPE=supervision pnpm test:e2e          # 监督6例
-QGS_E2E_SCOPE=supervision-project pnpm test:e2e  # 项目公共helper1例
-QGS_E2E_SCOPE=supervision-risk pnpm test:e2e     # 权限/延迟重试与并发2例
-QGS_E2E_SCOPE=supplier pnpm test:e2e             # 供应商治理8例
-QGS_E2E_SCOPE=supplier-lifecycle pnpm test:e2e   # 供应商生命周期1例
-QGS_E2E_SCOPE=supplier-risk pnpm test:e2e        # 供应商权限与类别守卫2例
-QGS_E2E_SCOPE=quality-loss pnpm test:e2e         # 质量损失5例
-QGS_E2E_SCOPE=quality-loss-lifecycle pnpm test:e2e  # 质量损失闭环1例
-QGS_E2E_SCOPE=quality-loss-risk pnpm test:e2e    # 质量损失权限与状态机2例
-QGS_E2E_SCOPE=work-order pnpm test:e2e           # 工单管理5例
-QGS_E2E_SCOPE=work-order-lifecycle pnpm test:e2e # 工单生命周期1例
-QGS_E2E_SCOPE=work-order-risk pnpm test:e2e      # 工单权限与重复状态2例
+pnpm test:e2e                                     # 全部套件
+QGS_E2E_SCOPE=identity-bridge pnpm test:e2e       # 统一登录身份桥接
+QGS_E2E_SCOPE=inspection pnpm test:e2e            # 报检核心流程
+QGS_E2E_SCOPE=inspection-branches pnpm test:e2e   # 报检分支
+QGS_E2E_SCOPE=inspection-management pnpm test:e2e # 检验管理
+QGS_E2E_SCOPE=after-sales pnpm test:e2e           # 售后
+QGS_E2E_SCOPE=metrology pnpm test:e2e             # 计量
+QGS_E2E_SCOPE=metrology-ledger pnpm test:e2e      # 计量台账
+QGS_E2E_SCOPE=metrology-risk pnpm test:e2e        # 借用/检定风险路径
+QGS_E2E_SCOPE=supervision pnpm test:e2e           # 监督
+QGS_E2E_SCOPE=supervision-project pnpm test:e2e   # 监督项目
+QGS_E2E_SCOPE=supervision-risk pnpm test:e2e      # 监督权限/延迟重试与并发
+QGS_E2E_SCOPE=supplier pnpm test:e2e              # 供应商治理
+QGS_E2E_SCOPE=supplier-lifecycle pnpm test:e2e    # 供应商生命周期
+QGS_E2E_SCOPE=supplier-risk pnpm test:e2e         # 供应商权限与类别守卫
+QGS_E2E_SCOPE=quality-loss pnpm test:e2e          # 质量损失
+QGS_E2E_SCOPE=quality-loss-lifecycle pnpm test:e2e # 质量损失闭环
+QGS_E2E_SCOPE=quality-loss-risk pnpm test:e2e     # 质量损失权限与状态机
+QGS_E2E_SCOPE=work-order pnpm test:e2e            # 工单
+QGS_E2E_SCOPE=work-order-lifecycle pnpm test:e2e  # 工单生命周期
+QGS_E2E_SCOPE=work-order-risk pnpm test:e2e       # 工单权限与重复状态
 ```
 
-监督以实际 `/qms/supervision` 的项目/计划/日报/问题流程为准；不虚构审批。读权限共享，写权限为创建者所有权与 RBAC，不能套用报检的部门隔离。处理表单每次打开生成新请求键，丢响应保留原键；服务端使用现有幂等事务，在5分钟内重放原结果并检查当前所有权，同键不同payload返回409。立即重试仍可能被全局3秒防重拒绝；超过窗口后必须核验原ID和完整数据不变。新键相同内容的合法后续跟进允许新增。未带键的既有调用保持旧行为，不声称已获得同样的幂等保证。
+当前状态与最近一次源码实测以 [统一验收报告](web-e2e-verification.md) 为准，完整路径见 [覆盖矩阵](web-e2e-business-coverage.md)。业务成功写入必须走 UI；seed 只初始化角色、权限、部门、主数据、菜单等前置条件，不生成被测报检/派工/检验/不合格/售后/计量/监督/供应商记录。非法参数及越权拒绝可使用真实 HTTP，不能代替成功闭环的 UI 操作。
+
+检出的缺陷按项目档案 §7 区分本次相关问题与无关存量问题，不因一次 E2E 自动扩大整改范围。E2E 当前由本机原生容器编排，不在 CI 中运行；不含移动端或微信小程序。
+
+监督的域细节：以实际 `/qms/supervision` 的项目/计划/日报/问题流程为准，不虚构审批。读权限共享，写权限为创建者所有权与 RBAC，不能套用报检的部门隔离。处理表单每次打开生成新请求键，丢响应保留原键；服务端幂等事务在窗口内重放原结果并检查当前所有权，同键不同 payload 返回 409。立即重试仍可能被全局防重拒绝；超过窗口后须核验原 ID 和完整数据不变，新键相同内容的合法后续跟进允许新增。未带键的既有调用保持旧行为。
 
 ### macOS 原生容器运行
 
@@ -117,7 +104,7 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/.cache/playwright" pnpm exec playwright install c
 pnpm test:e2e
 ```
 
-根命令直接调用 Web 包的 `test:e2e`，由 `scripts/e2e/run.mjs` 编排；不用 Turbo 缓存测试结果。无需创建或读取任何 `.env`。脚本不会启动或停止容器系统，不修改已有容器/卷和现有前后端服务。缺引擎、浏览器、镜像、配置、服务未就绪或 seed 失败均非零退出，不能静默 skip。直接启动 Playwright 配置但缺少专用环境时会拒绝执行；根入口按 scope 检查实际报告恰有 49/20/12/4/6/2/1/8/5 例且全部通过，零例、少例、skip 都失败。新增用例时同步更新入口数量守卫及矩阵，不能删除用例或放宽断言来取得通过。
+根命令直接调用 Web 包的 `test:e2e`，由 `scripts/e2e/run.mjs` 编排；不用 Turbo 缓存测试结果。无需创建或读取任何 `.env`。脚本不会启动或停止容器系统，不修改已有容器/卷和现有前后端服务。缺引擎、浏览器、镜像、配置、服务未就绪或 seed 失败均非零退出，不能静默 skip。直接启动 Playwright 配置但缺少专用环境时会拒绝执行；根入口按 scope 校验实际报告用例数与预期清单一致且全部通过，零例、少例、skip 都失败。新增用例时同步更新 `scripts/e2e/run.mjs` 的预期清单及覆盖矩阵，不能删除用例或放宽断言来取得通过。
 
 ### 数据库与资源隔离
 
@@ -145,8 +132,8 @@ E2E 通过 Prisma `migrate diff --from-empty --to-schema-datamodel <临时 schem
 
 ```bash
 QGS_E2E_NEGATIVE_CONTROL=1 pnpm test:e2e  # 详情断言故意失败，根命令必须退出 1
-pnpm test:e2e                           # 正常必须退出 0，44 例全部通过
+pnpm test:e2e                           # 正常必须退出 0，全部用例通过
 QGS_E2E_FAULT=seed pnpm test:e2e          # 故意缺少专用登录身份，seed 必须阻断
 ```
 
-独立重复运行需要不同 runId/数据库/账号/端口，且各自 `requestsBeforeUI=0`、创建后列表唯一一行。不能复用旧工作树的通过证据；用 `run.json` 中 `sourceFiles` / `sourceSha256` 和当前文件哈希比对。当前统一验证记录见 [桌面 Web 四模块验收报告](web-e2e-verification.md)；[第一阶段三例记录](web-e2e-phase1-verification.md)仅为历史快照。同一交付中只补写这些运行的报告、源码未变时，可以如实引用该交付已经执行的 E2E，不把历史版本结果冒充当前结果。
+独立重复运行需要不同 runId/数据库/账号/端口，且各自 `requestsBeforeUI=0`、创建后列表唯一一行。不能复用旧工作树的通过证据；用 `run.json` 中 `sourceFiles` / `sourceSha256` 和当前文件哈希比对。当前统一验证记录见 [桌面 Web E2E 验收报告](web-e2e-verification.md)；[第一阶段验收记录](web-e2e-phase1-verification.md) 仅为历史快照。同一交付中只补写这些运行的报告、源码未变时，可以如实引用该交付已经执行的 E2E，不把历史版本结果冒充当前结果。

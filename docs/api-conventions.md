@@ -81,8 +81,4 @@ export default defineEventHandler(async (event) => {
 
 ## 硬规则
 
-1. 每个端点必须先调用 `verifyAccessToken` 做认证
-2. 错误处理用 try/catch 包裹，调用 `logApiError` 记录
-3. 响应必须用 `useResponseSuccess` / `badRequestResponse` / `internalServerErrorResponse`
-4. 参数校验用 `getMissingRequiredFields` 或 zod schema
-5. 业务逻辑不写在路由文件里，调用 `modules/` 下的 service
+技术红线统一见 [CONSTRAINTS.md](../CONSTRAINTS.md#路由层规范)，本文件维护端点样板与响应示例。用户会话、公开接口和专用客户端接口按各自认证契约处理；写入/导出仍须操作授权，所有用户输入使用 zod 校验。业务错误通过 `businessErrorResponse` 保持顶层 `code: -1` 并透传 `error.code`，不得将业务码写到顶层 `code`。

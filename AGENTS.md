@@ -1,16 +1,9 @@
 # AGENTS.md — Quality Guardian
 
-## 开工入口
+本文件只做入口，通用规则以 [项目档案](docs/PROJECT_GUIDE.md) 为准。
 
-本文件只做项目指令索引。遵守平台指令与用户当前请求；项目通用规则统一维护在 [项目档案](docs/PROJECT_GUIDE.md)。
+1. 项目任务先读档案 §0，按用户请求直接完成范围内工作；验证与提交遵守 §7，领域文档按 §9 选取。
+2. 实现或审查代码前读 [CONSTRAINTS.md](CONSTRAINTS.md)，通过 [code_map.md](code_map.md) 定位模块，再读其 ARCHITECTURE.md（如存在）。
+3. 查当前状态读 [PROJECT_STATE.md](PROJECT_STATE.md)，查待办明细读 [PROGRESS.md](PROGRESS.md)；无关任务不加载历史或全套文档。
 
-默认采用项目档案第 0 节的“规划可高，执行要轻，约束先行”，模型与 Agent 分工按第 8 节，不沿用旧的强制多代理要求。
-
-1. 项目任务先读项目档案的任务边界（第 0 节）；需要项目状态时读 [PROJECT_STATE.md](PROJECT_STATE.md) 的当前进度与相关待办。与项目无关的问答不加载整套仓库文档。
-2. 改代码前读 [CONSTRAINTS.md](CONSTRAINTS.md)，通过 [code_map.md](code_map.md) 定位模块，再读该模块的 ARCHITECTURE.md（如存在）。其他领域文档按项目档案第 9 节路由。
-3. 解释、调查和审查遵守只读边界；只有获授权的专项治理才执行 [治理工作流](docs/governance-charter.md)。任务范围、脏工作区保护、提交和生产操作边界见项目档案第 0 节。
-4. 验证按项目档案第 7 节选择；模型分工按第 8 节执行；状态与执行记录按第 10 节维护。不要把文档中的命令清单当成执行授权。
-
-## 维护
-
-CLAUDE.md 与本文件保持相同路由，不复制技术栈、领域红线或门禁清单。发现规则冲突先按项目档案解释并记录；仅在规则维护属于当前任务时修订，不自动扩展任务。
+CLAUDE.md 和项目技能只做路由；[WATCHDOG.md](WATCHDOG.md) 只补充顾问评审重点，不另设流程。规则只在归属文件修改，避免复制清单。
