@@ -23,6 +23,7 @@ import {
   fulfillmentWorkOrderUpdateSchema,
 } from './work-order-integration.schema';
 import { WorkOrderIntegrationService } from './work-order-integration.service';
+import { isWorkOrderManagedExternally } from './work-order-managed-externally';
 
 type IntegrationAction = 'cancel' | 'create' | 'update';
 
@@ -79,6 +80,9 @@ async function runAction(event: H3Event, action: IntegrationAction) {
  */
 export function assertFulfillmentWorkOrderPermission(event: H3Event) {
   assertIdentityClientHeaders(event);
+  if (!isWorkOrderManagedExternally()) {
+    throw new BusinessError(ErrorCode.FORBIDDEN, '履约系统工单写入未启用', 403);
+  }
 }
 
 /**

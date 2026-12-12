@@ -70,6 +70,7 @@ const validCreate = {
 describe('handleFulfillmentWorkOrderWrite', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv('QMS_FULFILLMENT_WORK_ORDER_WRITE_ENABLED', 'true');
     secret = randomBytes(32).toString('base64url');
     vi.stubEnv('QMS_IDENTITY_CLIENT_ID', 'gc-test');
     vi.stubEnv('QMS_IDENTITY_CLIENT_SECRET', secret);
@@ -78,6 +79,19 @@ describe('handleFulfillmentWorkOrderWrite', () => {
     service.cancel.mockResolvedValue({ status: 'CANCELLED' } as any);
   });
   afterEach(() => vi.unstubAllEnvs());
+
+  it.each([undefined, 'false', '1', 'TRUE'])(
+    'denies authenticated writes with switch %s',
+    async (value) => {
+      vi.stubEnv('QMS_FULFILLMENT_WORK_ORDER_WRITE_ENABLED', value);
+      for (const action of ['create', 'update', 'cancel'] as const) {
+        const event = makeEvent(validCreate, { rawBody: 'invalid-json' });
+        await handleFulfillmentWorkOrderWrite(event, action);
+        expect(event.status).toBe(403);
+        expect(service[action]).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it('returns 401 for missing or wrong client headers before any write', async () => {
     for (const headers of [

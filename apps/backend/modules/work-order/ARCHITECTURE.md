@@ -4,7 +4,9 @@
 
 work-order 负责工单主数据、工单要求、聚合看板和进度查询。工单号是业务唯一键；部件、工序和班组必须使用各自 canonical ID。
 
-**工单主数据由履约系统维护（2026-10-27 起）**：新建、修改、取消只经 `/api/integration/fulfillment/work-orders` 写入（见下文“履约写接口”）。QMS 原 `api/qms/work-order` 的 `index.post` / `index.put` / `import.post` / `index.delete` / `batch-delete.post` 保留路由但一律 403「工单由履约系统维护，请到履约系统操作」（`work-order-managed-externally.ts`）；查看、导出、统计、工单要求（requirements）等子功能不变。
+**工单主数据默认由 QMS 维护**。后端仅在 `QMS_FULFILLMENT_WORK_ORDER_WRITE_ENABLED=true` 时允许已认证的履约客户端新建、修改、取消工单，并对 QMS 新建、编辑、导入、删除、批量删除返回 403。未配置或其他值均按原 QMS 权限维护，拒绝已认证的履约写入。列表返回 `managedByFulfillment` 控制网页提示和操作入口。查看、导出、统计、工单要求与只读同步不受影响。
+
+导入已有工单（含恢复已删除工单）时，写入条件同时校验工单号、数据范围、版本和删除状态，成功后版本加一。权限不足、并发修改或同号并发新增均计为该行失败，不覆盖其他用户的写入。
 
 ## 要求身份契约
 

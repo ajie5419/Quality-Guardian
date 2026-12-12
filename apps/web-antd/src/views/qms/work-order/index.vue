@@ -19,7 +19,6 @@ import ErrorBoundary from '#/components/ErrorBoundary.vue';
 import { QmsStatusTag } from '#/components/Qms';
 import { useErrorHandler } from '#/hooks/useErrorHandler';
 import { useMobileViewport } from '#/hooks/useMobileViewport';
-import { useQmsPermissions } from '#/hooks/useQmsPermissions';
 import { convertToTreeSelectData } from '#/types';
 import QmsPageShell from '#/views/qms/shared/components/QmsPageShell.vue';
 
@@ -35,6 +34,7 @@ import { useWorkOrderAggregateDrawer } from './composables/useWorkOrderAggregate
 import { useWorkOrderGridOptions } from './composables/useWorkOrderGridOptions';
 import { useWorkOrderImport } from './composables/useWorkOrderImport';
 import { useWorkOrderMobileList } from './composables/useWorkOrderMobileList';
+import { useWorkOrderPermissions } from './composables/useWorkOrderPermissions';
 import { useWorkOrderQueryFilters } from './composables/useWorkOrderQueryFilters';
 import { useWorkOrderRequirementBoard } from './composables/useWorkOrderRequirementBoard';
 
@@ -43,14 +43,14 @@ const { handleApiError } = useErrorHandler();
 const route = useRoute();
 const router = useRouter();
 const { isMobile } = useMobileViewport();
-const { canExport } = useQmsPermissions('QMS:WorkOrder');
-// Work orders are maintained by the fulfillment system; QMS keeps view and
-// export only, so create / edit / import / delete stay hidden for everyone.
-const workOrderWritable = ref(false);
-const canCreate = workOrderWritable;
-const canEdit = workOrderWritable;
-const canDelete = workOrderWritable;
-const canImport = workOrderWritable;
+const {
+  canCreate,
+  canEdit,
+  canDelete,
+  canExport,
+  canImport,
+  managedByFulfillment,
+} = useWorkOrderPermissions();
 const deptTreeData = ref<TreeSelectNode[]>([]);
 const deptRawData = ref<SystemDeptApi.Dept[]>([]);
 const isDeptLoading = ref(false);
@@ -152,6 +152,7 @@ const { formSchema, gridOptions } = useWorkOrderGridOptions({
   canEdit,
   canExport,
   canImport,
+  managedByFulfillment,
   deptRawData,
   handleApiError,
   handleDelete,
@@ -189,6 +190,10 @@ const [Grid, api] = useVbenVxeGrid({
 });
 gridApi.value = api;
 
+watch(gridOptions, ({ columns, toolbarConfig }) => {
+  api.setGridOptions({ columns, toolbarConfig });
+});
+
 watch(
   () => route.query.workOrderNumber,
   (value) => {
@@ -215,6 +220,7 @@ watch([currentYear, currentDateMode, currentDate], resetMobilePage);
       <QmsPageShell>
         <div class="flex flex-col gap-3 sm:gap-4">
           <Alert
+            v-if="managedByFulfillment"
             :message="t('qms.workOrder.maintainedByFulfillment')"
             show-icon
             type="info"

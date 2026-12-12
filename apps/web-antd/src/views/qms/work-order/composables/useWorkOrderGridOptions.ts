@@ -40,6 +40,7 @@ export function useWorkOrderGridOptions(options: {
   isStatsLoading: Ref<boolean>;
   latestRequirementQueryParams: Ref<Record<string, unknown>>;
   loadOverview: (params: Record<string, unknown>) => Promise<unknown>;
+  managedByFulfillment: Ref<boolean | undefined>;
   syncMobileRows: (payload: {
     items: QmsWorkOrderApi.WorkOrderItem[];
     total: number;
@@ -223,6 +224,7 @@ export function useWorkOrderGridOptions(options: {
             ]);
             options.workOrderStats.value = stats;
 
+            options.managedByFulfillment.value = response.managedByFulfillment;
             const { items, total } = response;
             options.syncMobileRows({ items, total });
             return { items, total };

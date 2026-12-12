@@ -148,6 +148,7 @@ if (
   ![
     'after-sales',
     'all',
+    'fulfillment-ownership',
     'identity-bridge',
     'inspection',
     'inspection-branches',
@@ -190,6 +191,7 @@ const expectedTests = {
   'quality-loss': 5,
   'quality-loss-lifecycle': 1,
   'quality-loss-risk': 2,
+  'fulfillment-ownership': 6,
   'work-order': 5,
   'work-order-lifecycle': 1,
   'work-order-risk': 2,
@@ -256,6 +258,9 @@ Object.assign(env, {
   VITE_APP_NAMESPACE: `qgs-e2e-${runId}`,
   LOG_LEVEL: 'warn',
   REQUEST_DEDUPE_WINDOW_MS: String(dedupeWindowMs),
+  QMS_FULFILLMENT_WORK_ORDER_WRITE_ENABLED: String(
+    scope === 'fulfillment-ownership',
+  ),
   QMS_IDENTITY_CLIENT_ID: 'gc-e2e',
   QMS_IDENTITY_CLIENT_SECRET: identitySecret,
   QMS_IDENTITY_CALLBACK: 'https://gc.e2e.invalid/api/auth/callback',
@@ -889,6 +894,7 @@ try {
           '--grep',
           'quality-loss role and department|quality-loss state transition',
         ],
+        'fulfillment-ownership': ['fulfillment-ownership.spec.ts'],
         'work-order': ['work-order.spec.ts'],
         'work-order-lifecycle': [
           'work-order.spec.ts',

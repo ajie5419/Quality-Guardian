@@ -86,6 +86,7 @@ QGS_E2E_SCOPE=supplier-risk pnpm test:e2e         # 供应商权限与类别守�
 QGS_E2E_SCOPE=quality-loss pnpm test:e2e          # 质量损失
 QGS_E2E_SCOPE=quality-loss-lifecycle pnpm test:e2e # 质量损失闭环
 QGS_E2E_SCOPE=quality-loss-risk pnpm test:e2e     # 质量损失权限与状态机
+QGS_E2E_SCOPE=fulfillment-ownership pnpm test:e2e # 履约接管工单（隔离环境显式开启）
 QGS_E2E_SCOPE=work-order pnpm test:e2e            # 工单
 QGS_E2E_SCOPE=work-order-lifecycle pnpm test:e2e  # 工单生命周期
 QGS_E2E_SCOPE=work-order-risk pnpm test:e2e       # 工单权限与重复状态

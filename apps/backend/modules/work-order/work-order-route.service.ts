@@ -24,6 +24,7 @@ import {
   isExportLimitExceeded,
 } from '~/utils/export-constants';
 import prisma from '~/utils/prisma';
+import { isPrismaUniqueConflictError } from '~/utils/prisma-error';
 
 import { buildWorkOrderImportGovernedFields } from './work-order-import-governance';
 import { WorkOrderRequirementRouteService } from './work-order-requirement-route.service';
@@ -163,42 +164,68 @@ export const WorkOrderRouteService = {
           division: item.division,
           divisionId: item.divisionId,
         });
-        await prisma.work_orders.upsert({
+        const fields = {
+          ...governedFields,
+          multiStationEnabled: item.multiStationEnabled === true,
+          deliveryDate: parseRequiredDate(item.deliveryDate),
+          effectiveTime: parseOptionalDate(item.effectiveTime),
+          status: mapWorkOrderStatus(item.status),
+        };
+        // Only inspect the unique key's state. Scope and version must still
+        // match at write time, including when restoring a deleted order.
+        const current = await prisma.work_orders.findUnique({
           where: { workOrderNumber: woNumber },
-          update: {
-            customerName: item.customerName
-              ? String(item.customerName)
-              : undefined,
-            projectName: item.projectName
-              ? String(item.projectName)
-              : undefined,
-            ...governedFields,
-            quantity:
-              item.quantity !== undefined && item.quantity !== null
-                ? parseWorkOrderQuantity(item.quantity, 1)
-                : undefined,
-            multiStationEnabled: item.multiStationEnabled === true,
-            deliveryDate: parseRequiredDate(item.deliveryDate),
-            effectiveTime: parseOptionalDate(item.effectiveTime),
-            status: mapWorkOrderStatus(item.status),
-            isDeleted: false,
-          },
-          create: {
-            workOrderNumber: woNumber,
-            customerName: String(item.customerName || '未知客户'),
-            projectName: String(item.projectName || ''),
-            ...governedFields,
-            quantity: parseWorkOrderQuantity(item.quantity, 1),
-            multiStationEnabled: item.multiStationEnabled === true,
-            deliveryDate: parseRequiredDate(item.deliveryDate),
-            effectiveTime: parseOptionalDate(item.effectiveTime),
-            status: mapWorkOrderStatus(item.status),
-          },
+          select: { version: true, isDeleted: true },
         });
+        if (current) {
+          const where = await buildScopedWorkOrderWhere(
+            {
+              workOrderNumber: woNumber,
+              version: current.version,
+              isDeleted: current.isDeleted,
+            },
+            event,
+            userinfo,
+          );
+          const result = await prisma.work_orders.updateMany({
+            where,
+            data: {
+              customerName: item.customerName
+                ? String(item.customerName)
+                : undefined,
+              projectName: item.projectName
+                ? String(item.projectName)
+                : undefined,
+              ...fields,
+              quantity:
+                item.quantity === undefined || item.quantity === null
+                  ? undefined
+                  : parseWorkOrderQuantity(item.quantity, 1),
+              isDeleted: false,
+              version: { increment: 1 },
+            },
+          });
+          if (result.count !== 1) {
+            throw new Error('工单无权修改或已发生变化，请核对后重试');
+          }
+        } else {
+          // A concurrent insert must fail this row, never become an unscoped update.
+          await prisma.work_orders.create({
+            data: {
+              workOrderNumber: woNumber,
+              customerName: String(item.customerName || '未知客户'),
+              projectName: String(item.projectName || ''),
+              ...fields,
+              quantity: parseWorkOrderQuantity(item.quantity, 1),
+            },
+          });
+        }
         successCount++;
       } catch (error) {
         logApiError('import', error, undefined, event);
-        const message = toImportErrorMessage(error);
+        const message = isPrismaUniqueConflictError(error)
+          ? '工单已发生变化，请核对后重试'
+          : toImportErrorMessage(error);
         rowErrors.push(
           buildImportRowError({
             field: inferImportErrorField(message),

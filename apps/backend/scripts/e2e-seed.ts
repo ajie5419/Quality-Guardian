@@ -582,7 +582,7 @@ async function seed() {
           foreignRoleId,
           'DEPT',
           [otherDepartmentId],
-          ['List', 'Create', 'Edit', 'Delete', 'Export'],
+          ['List', 'Create', 'Edit', 'Delete', 'Export', 'Import'],
         ],
       ] as const) {
         // The inspection scope above already seeds an ALL policy for the
