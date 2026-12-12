@@ -28,12 +28,15 @@ if [[ -z "$BASE_REF" ]]; then
   fi
 fi
 
-if ! MIGRATION_FILES="$(rg --files "$MIGRATIONS_DIR" -g 'migration.sql' | sort)" || [[ -z "$MIGRATION_FILES" ]]; then
+# The checkout-only CI job has Bash but does not install ripgrep.
+shopt -s nullglob
+MIGRATION_FILES=("$MIGRATIONS_DIR"/*/migration.sql)
+if (( ${#MIGRATION_FILES[@]} == 0 )); then
   echo "[prisma-check] FAILED: cannot enumerate migration SQL." >&2
   exit 1
 fi
 LONG_IDENTIFIERS="$(
-  while IFS= read -r migration_file; do
+  for migration_file in "${MIGRATION_FILES[@]}"; do
     LC_ALL=C awk -F '`' -v file="$migration_file" '
       {
         for (field = 2; field <= NF; field += 2) {
@@ -44,7 +47,7 @@ LONG_IDENTIFIERS="$(
         }
       }
     ' "$migration_file" || exit 1
-  done <<<"$MIGRATION_FILES"
+  done
 )"
 
 if [[ -n "$LONG_IDENTIFIERS" ]]; then

@@ -113,6 +113,38 @@ function runGuard(cwd: string, base: string) {
 }
 
 describe('migration gate', () => {
+  it('scans SQL without ripgrep and rejects empty directories and long identifiers', () => {
+    const { cwd, base } = fixture();
+    try {
+      const bin = path.join(cwd, 'bin');
+      mkdirSync(bin);
+      // Simulate a checkout-only runner even when the developer has rg installed.
+      writeFileSync(path.join(bin, 'rg'), '#!/bin/sh\nexit 127\n', {
+        mode: 0o755,
+      });
+      const check = () =>
+        spawnSync('bash', ['scripts/check-prisma-migration.sh', base], {
+          cwd,
+          encoding: 'utf8',
+          env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+        });
+      const migrations = 'apps/backend/prisma/migrations';
+      write(cwd, 'apps/backend/prisma/schema.prisma', '// initial');
+      mkdirSync(path.join(cwd, migrations));
+      expect(check().stderr).toContain('cannot enumerate migration SQL');
+      write(cwd, `${migrations}/001/migration.sql`, 'SELECT 1;');
+      expect(check().status).toBe(0);
+      write(
+        cwd,
+        `${migrations}/002 with spaces/migration.sql`,
+        `SELECT \`${'x'.repeat(65)}\`;`,
+      );
+      expect(check().stderr).toContain('65 characters');
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('rejects unknown bases and edits to old migrations until a new migration exists', () => {
     const { cwd, base } = fixture();
     const check = (ref: string) =>
