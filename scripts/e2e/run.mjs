@@ -18,12 +18,23 @@ import { basename, dirname, extname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-import { assertOwnedTargets, assertTarget, ownerLabel } from './safety.mjs';
+import {
+  createArgs,
+  ownerLabel,
+  resolveContainerBackend,
+} from './container-backend.mjs';
+import { assertOwnedTargets, assertTarget } from './safety.mjs';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const web = join(root, 'apps/web-antd');
 const backend = join(root, 'apps/backend');
 const runId = randomBytes(12).toString('hex');
+// Resolved before anything else so an unusable engine fails immediately with a
+// clear reason instead of surfacing later as a confusing container error.
+const containers = resolveContainerBackend({
+  PATH: process.env.PATH,
+  QGS_E2E_CONTAINER_BACKEND: process.env.QGS_E2E_CONTAINER_BACKEND ?? 'apple',
+});
 
 // Fingerprint roots cover everything an E2E verdict can depend on. Collecting
 // recursively beats a hand-maintained list: a new source file can never be
@@ -189,7 +200,7 @@ const artifactDir = join(root, 'output/playwright', runId);
 // remaining far longer than the gap between two clicks of the same submission.
 const dedupeWindowMs = Number(process.env.QGS_E2E_DEDUPE_WINDOW_MS || 1500);
 const children = [];
-const containers = [];
+const ownedContainers = [];
 const ports = new Set();
 const secrets = Array.from({ length: 8 }, () =>
   randomBytes(32).toString('hex'),
@@ -218,6 +229,9 @@ Object.assign(env, {
   QGS_E2E_MODE: 'isolated',
   QGS_E2E_RUN_ID: runId,
   QGS_E2E_OWNER: runId,
+  // Pin the engine for every detached child, including the seed, so a detached
+  // process can never resolve a different engine than the orchestrator used.
+  QGS_E2E_CONTAINER_BACKEND: containers.kind,
   QGS_E2E_ARTIFACT_DIR: artifactDir,
   QGS_E2E_USERNAME: `e2e_${runId}`,
   QGS_E2E_PASSWORD: loginPassword,
@@ -321,6 +335,32 @@ async function command(file, args, cwd, timeout = 180_000) {
   }
 }
 
+/**
+ * Fetch an image only when the backend requires it. macOS keeps the previous
+ * behaviour of assuming the image is already local, so a missing image there
+ * fails at create time instead of becoming a silent download.
+ */
+async function prepareImage(image) {
+  if (!containers.pullImage) return `${image} assumed present`;
+  try {
+    await command(
+      containers.binary,
+      ['image', 'inspect', image],
+      root,
+      120_000,
+    );
+    return `${image} already present`;
+  } catch {
+    const output = await command(
+      containers.binary,
+      [...containers.pullImage, image],
+      root,
+      900_000,
+    );
+    return `${image} pulled: ${output.split('\n').slice(-2).join(' ')}`;
+  }
+}
+
 function stop(entry) {
   if (entry.child.exitCode !== null || entry.child.signalCode !== null) return;
   try {
@@ -356,28 +396,33 @@ async function waitFor(label, probe, maxMs = 90_000) {
   throw new Error(`${label} did not become ready`);
 }
 
-async function startContainer(kind, image, args, processArgs = []) {
+async function startContainer(
+  kind,
+  image,
+  envNames,
+  entrypoint,
+  processArgs = [],
+) {
   const name = `qgs-e2e-${runId}-${kind}`;
   env[`QGS_E2E_${kind.toUpperCase()}_CONTAINER`] = name;
   env[`QGS_E2E_${kind.toUpperCase()}_PORT`] = await freePort();
   const port = env[`QGS_E2E_${kind.toUpperCase()}_PORT`];
   // create then start makes ownership known even when startup fails.
-  await command('container', [
-    'create',
-    '--name',
-    name,
-    '--label',
-    `${ownerLabel}=${runId}`,
-    '--publish',
-    `127.0.0.1:${port}:${kind === 'mysql' ? 3306 : 6379}`,
-    '--memory',
-    kind === 'mysql' ? '1G' : '256M',
-    ...args,
-    image,
-    ...processArgs,
-  ]);
-  containers.push(name);
-  await command('container', ['start', name]);
+  await command(
+    containers.binary,
+    createArgs({
+      name,
+      owner: runId,
+      publish: `127.0.0.1:${port}:${kind === 'mysql' ? 3306 : 6379}`,
+      memory: kind === 'mysql' ? '1G' : '256M',
+      envNames,
+      image,
+      entrypoint,
+      commandArgs: processArgs,
+    }),
+  );
+  ownedContainers.push(name);
+  await command(containers.binary, containers.startArgs(name));
 }
 
 async function cleanup() {
@@ -397,23 +442,29 @@ async function cleanup() {
       }
     }
   }
-  for (const name of [...containers].reverse()) {
+  for (const name of [...ownedContainers].reverse()) {
     // Never delete a matching name whose live owner label belongs to someone else.
-    const raw = await command('container', ['inspect', name]);
+    const raw = await command(containers.binary, containers.inspectArgs(name));
     const [row] = JSON.parse(raw);
-    if (row?.configuration?.labels?.[ownerLabel] !== runId) {
+    if (
+      containers.normalizeInspect(row)?.configuration?.labels?.[ownerLabel] !==
+      runId
+    ) {
       throw new Error('Cleanup refused: resource ownership changed');
     }
-    await command('container', ['stop', name]);
-    await command('container', ['delete', name]);
+    await command(containers.binary, containers.stopArgs(name));
+    await command(containers.binary, containers.removeArgs(name));
     evidence.cleanup.push({ name, deleted: true });
   }
   if (temporary) {
     await rm(temporary, { recursive: true, force: true });
     evidence.cleanup.push({ temporary: true, deleted: true });
   }
-  const remaining = await command('container', ['list', '--all', '--quiet']);
-  if (containers.some((name) => remaining.split('\n').includes(name))) {
+  const remaining = await command(
+    containers.binary,
+    containers.listAllNamesArgs(),
+  );
+  if (ownedContainers.some((name) => remaining.split('\n').includes(name))) {
     throw new Error('Owned container survived cleanup');
   }
   const listening = await Promise.all(
@@ -481,23 +532,46 @@ try {
   evidence.sourceSha256 = createHash('sha256')
     .update(JSON.stringify(evidence.sourceFiles))
     .digest('hex');
-  const baseCommit = await command('rtk', ['git', 'rev-parse', 'HEAD']);
+  const baseCommit = await command('git', ['rev-parse', 'HEAD']);
   evidence.baseCommit = baseCommit.trim();
   evidence.runtime.node = process.version;
   evidence.runtime.platform = `${process.platform}/${process.arch}`;
-  const containerVersion = await command('container', ['--version']);
+  evidence.runtime.containerBackend = containers.kind;
+  if (containers.kind === 'docker') {
+    const endpoint = await command('docker', [
+      'context',
+      'inspect',
+      '--format',
+      '{{.Endpoints.docker.Host}}',
+    ]);
+    if (!endpoint.trim().startsWith('unix://')) {
+      throw new Error('E2E requires a local Docker socket');
+    }
+    env.DOCKER_HOST = endpoint.trim();
+  }
+  const containerVersion = await command(
+    containers.binary,
+    containers.versionArgs(),
+  );
   evidence.runtime.container = containerVersion.trim();
-  evidence.resourcesBefore = await command('container', [
-    'list',
-    '--all',
-    '--quiet',
-  ]);
-  evidence.volumesBefore = await command('container', [
-    'volume',
-    'list',
-    '--quiet',
-  ]);
-  await command('container', ['list']);
+  evidence.resourcesBefore = await command(
+    containers.binary,
+    containers.listAllNamesArgs(),
+  );
+  evidence.volumesBefore = await command(
+    containers.binary,
+    containers.volumeNamesArgs(),
+  );
+  await command(containers.binary, containers.listRunningArgs());
+  // A hosted runner starts with no MySQL or Redis image, so fetching them is a
+  // precondition, not an optimization. Recorded so a failure is diagnosable.
+  evidence.images = [];
+  for (const image of ['mysql:8.0', 'redis:alpine']) {
+    evidence.images.push({
+      image,
+      prepared: await prepareImage(image),
+    });
+  }
   const require = createRequire(join(root, 'package.json'));
   process.env.PLAYWRIGHT_BROWSERS_PATH = env.PLAYWRIGHT_BROWSERS_PATH;
   const { chromium } = require('playwright');
@@ -506,25 +580,16 @@ try {
   evidence.runtime.chromium = browser.version();
   await browser.close();
   await startContainer('mysql', 'mysql:8.0', [
-    '-e',
     'MYSQL_DATABASE',
-    '-e',
     'MYSQL_USER',
-    '-e',
     'MYSQL_PASSWORD',
-    '-e',
     'MYSQL_ROOT_PASSWORD',
   ]);
   // Redis authentication is supplied through inherited environment, never CLI values.
-  await startContainer(
-    'redis',
-    'redis:alpine',
-    ['-e', 'REDIS_PASSWORD', '--entrypoint', '/bin/sh'],
-    [
-      '-c',
-      'exec redis-server --requirepass "$REDIS_PASSWORD" --save "" --appendonly no',
-    ],
-  );
+  await startContainer('redis', 'redis:alpine', ['REDIS_PASSWORD'], '/bin/sh', [
+    '-c',
+    'exec redis-server --requirepass "$REDIS_PASSWORD" --save "" --appendonly no',
+  ]);
   env.DATABASE_URL = `mysql://${env.MYSQL_USER}:${dbPassword}@127.0.0.1:${env.QGS_E2E_MYSQL_PORT}/${env.MYSQL_DATABASE}`;
   env.REDIS_URL = `redis://default:${redisPassword}@127.0.0.1:${env.QGS_E2E_REDIS_PORT}/0`;
   evidence.targets = {
@@ -543,13 +608,14 @@ try {
   };
   assertTarget(env);
   await assertOwnedTargets(env);
-  evidence.runtime.mysql = await command('container', [
+  // `exec` accepts the same flags on both engines, including `-e KEY=VALUE`.
+  evidence.runtime.mysql = await command(containers.binary, [
     'exec',
     env.QGS_E2E_MYSQL_CONTAINER,
     'mysqld',
     '--version',
   ]);
-  evidence.runtime.redis = await command('container', [
+  evidence.runtime.redis = await command(containers.binary, [
     'exec',
     env.QGS_E2E_REDIS_CONTAINER,
     'redis-server',
@@ -578,7 +644,7 @@ try {
     try {
       env.REDISCLI_AUTH = redisPassword;
       const ping = await command(
-        'container',
+        containers.binary,
         [
           'exec',
           '-e',
@@ -905,16 +971,14 @@ try {
   }
   try {
     await cleanup();
-    evidence.resourcesAfter = await command('container', [
-      'list',
-      '--all',
-      '--quiet',
-    ]);
-    evidence.volumesAfter = await command('container', [
-      'volume',
-      'list',
-      '--quiet',
-    ]);
+    evidence.resourcesAfter = await command(
+      containers.binary,
+      containers.listAllNamesArgs(),
+    );
+    evidence.volumesAfter = await command(
+      containers.binary,
+      containers.volumeNamesArgs(),
+    );
   } catch (error) {
     evidence.cleanupError = redact(error.message);
     process.stderr.write(`Cleanup failed: ${evidence.cleanupError}\n`);

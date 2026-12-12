@@ -1,72 +1,22 @@
 # 日常开发指引
 
-本页提供定位、示例和日常反馈命令；规范仍以 [项目档案](PROJECT_GUIDE.md) 第 0、4、6、7 节及各领域契约为准。
+本页提供开发样板和故障定位；验证与提交要求以 [项目档案 §7](PROJECT_GUIDE.md#7-常用命令与提交门禁从仓库根执行) 为准，本页不另设门禁。
 
-## 先看本次需要哪些检查
+## 验证本次改动
 
-```bash
-pnpm run check:daily
-```
+按项目档案 §7 选择相关文件、测试和实际运行路径，直接使用已有检查命令。不自动生成检查计划，不扫描其他任务的未提交内容，不在 push 时重复验证。
 
-默认只输出推荐命令，不执行检查、不改文件。默认读取 `origin/main...HEAD`、暂存、未暂存和未跟踪路径；可用 `pnpm run check:daily -- --base HEAD` 只看工作区，或指定已知分支基准。删除及改名两侧都参与分类，未知基准或配置/工具/共享包改动建议完整检查。Git 无法读取或显式基准无效时返回非零，不显示“通过”。
-
-### 一键执行日常推荐检查 (--run / --exec)
-
-若需自动按序运行上述日常推荐集合，可添加 `--run`（或 `--exec`）：
-
-```bash
-pnpm run check:daily -- --run
-pnpm run check:daily -- --base HEAD --run
-```
-
-- **过程与结果**：执行前显示 `[序号/总数] RUN` 和命令，执行期间实时透传子进程 stdout/stderr，完成即显示状态和耗时。开始前保留全部计划提示，包括业务提醒及 `docs:sync` 指引；最终汇总为快照核对后的结果，若工作树变化，前面显示的通过结果也会失效。
-- **JSON 输出**：使用 `node scripts/check-daily.mjs --base HEAD --run --json` 输出单个 JSON 对象，包含计划、`notes`、结果、耗时和汇总。此模式不透传日志、不输出人类进度行，子进程 stdout/stderr 收集在每项结果中；建议模式也可使用 `--json`。直接调用 Node 可避免包管理器自身的标题混入 stdout。
-- **受限复用**：取消共享临时目录中的持久缓存。CLI 每次执行均重新检查，因为 Git 快照不能证明 `node_modules`、外部工具或运行环境未变；不会扫描依赖目录或读取环境凭据。`--no-cache` 仍可显式禁止复用。仅供同一进程内的调用方在保证依赖、工具、环境及外部输入固定时，向 `executeChecks` 传入同一个 `reuseContext` 对象进行复用；任一外部条件变化必须换新对象或使用 `useCache: false`，不能把它当作自动验证环境的指纹。
-- **快照与秘密文件**：快照包含 checkout 的真实路径、HEAD、暂存状态和改动源码内容，未跟踪源码的新增、修改、删除均影响快照。只读取受限源码/文档后缀且名称不疑似秘密的普通文件；`.env`、私钥、凭据、未知格式、符号链接或读取失败均禁用复用，不读取其内容。被 Git 忽略的外部文件不在内容指纹内，不能宣称完整指纹。未知路径的元数据只用于变更提示。命令前后重新核对工作树，发现变化即返回失败、使旧结果失效并停止后续检查；这不是持续监控，也不能证明执行过程中发生后又还原的瞬时变化不存在。
-- **边界与定位**：遇到任何失败立即中断并打印完整输出，不吞错误。此复用仅作为日常开发轻量反馈，**绝不替代或绕过** Lefthook hooks、提交门禁及 CI。
-- **实际追加的测试**：认证/Token 代码路径改动追加存在于当前 checkout 的 `3.auth.test.ts`、`auth.service.test.ts`；DataScope/RBAC 代码改动追加 `data-scope.service.test.ts`、`scoped-repository.test.ts`、`rbac-authorize.service.test.ts`。关键词检测仅使用 JS/TS（含模块及 JSX/TSX 后缀）和 Vue 文件，保留共享包和前端代码；含这些关键词的 `.md` 不触发业务测试或核心链路提醒，文档内嵌可执行内容仍需人工按代码风险选检查。默认仅推荐，只有显式执行模式才运行，且未运行的后续项不算通过。
-- **报检-检验-NC 提示**：目前只追加关注关单 CAS、关联 NC、事务副作用的人工提示，并保留已存在的同名相邻测试推荐；不会自动追加上述全部事务测试，更不表示已覆盖或已运行。应按实际影响补选本页末尾列出的参考用例。
-
-| 改动 | 日常最小反馈 |
-| --- | --- |
-| 纯说明文档 | diff、格式、链接、规则一致性；docs-drift |
-| 后端业务 | 后端类型检查、改动文件 ESLint/Prettier、changed 架构、docs-drift、受影响测试 |
-| Web 前端 | Web 类型检查、改动文件 ESLint/Prettier/Stylelint、changed 架构、docs-drift、受影响测试与桌面/移动端实测 |
-| 小程序 | 改动文件 ESLint/Prettier/Stylelint、changed 架构、docs-drift、开发者工具实测；被跳过的 typecheck 不算证据 |
-| 工具、配置、共享包或不确定范围 | 完整 lint/type/changed 架构/docs-drift，加受影响行为测试 |
-| 数据库或指标 | 在对应集合上追加 migration 或 metric-governance，并按领域契约补验证 |
-
-这是快速反馈分流，不是提交放行器。混合改动合并建议集合；相邻测试仅帮助定位，不证明全部影响面已覆盖。删除源码后应选择仍存在的消费者测试。Markdown 内嵌执行配置或脚本应按代码风险处理，不能只看扩展名。提交仍执行项目档案 §7 的必需集合，Commitlint、Zod、hook、CI 与发布门禁保持原样。
-
-## 文档数字漂移如何修复
-
-`check:daily` 默认只打印建议，不执行 docs-drift，也不会据此宣布文档已经漂移或已经通过。显式 `--run` 时只有实际执行到 docs-drift 且成功的结果才算该项通过。也可单独运行：
-
-```bash
-pnpm run check:docs-drift
-```
-
-若实际检查报 D1 版本、模块数或模块 TS 文件数漂移，依次执行：
-
-```bash
-pnpm run docs:sync
-rtk git diff -- PROJECT_STATE.md
-pnpm run check:docs-drift
-```
-
-同步只替换 `PROJECT_STATE.md` 中唯一且顺序正确的 `docs:sync-start/end` 硬数据块；块外的人工业务说明、待办和换行保持原样。文件或标记缺失、重复、倒置时同步失败且不写入；应先核对边界，不能扩大替换范围。提交前审阅同步 diff，而不是手动查数改数。
-
-D2/D3 表示模块地图缺项、文件缺失或条目指向不存在的模块，需按 `code_map.md` 维护规则核对真实目录和职责后人工修改；`docs:sync` 不会替你编写或删除业务说明。缺模块 `ARCHITECTURE.md` 仍只提示，按模块实际职责补充，不提高或降低其阻断等级。
+只在状态、地图或模块统计确有变化时运行 `pnpm run check:docs-drift`。若数字漂移，使用 `pnpm run docs:sync` 更新硬数据并审阅差异；地图与人工业务说明按实际情况修改，不顺手同步无关内容。
 
 ## 提交 scope 报错如何修复
 
-Commitlint 的错误消息直接展示当前工作区实际包名和原有通用 scope，附有使用同一允许集合生成的英文提交示例。以当次消息列出的清单为准；包改名或移除后，提示随工作区变化，不把固定的应用名当作永远合法。
+Commitlint 的错误消息直接展示当前工作区实际包名和原有通用 scope。以当次消息列出的清单为准；包改名或移除后，提示随工作区变化，不把固定的应用名当作永远合法。错误提示中的示例是英文，本地提交主题按项目约定用中文描述改动：
 
 ```bash
-rtk git commit -m "chore(project): improve developer guidance"
+rtk git commit -m "chore(project): 更新日常开发指引"
 ```
 
-`project` 是已有的通用 scope；省略 scope 仍按原规则允许。不要为了使用 `tooling` 等未登记 scope 增加白名单或关闭 Commitlint。类型、空主题和标题长度检查仍然阻断违规提交。
+`project` 是已有的通用 scope；省略 scope 仍按原规则允许。不要为了使用 `tooling` 等未登记 scope 增加白名单或关闭 Commitlint。类型、空主题和标题长度检查仍然阻断违规提交。独立代码改动分别本地提交，BUG 修复走独立 PR；提交与推送授权见项目档案 §7 和第 0 节。
 
 ## 看懂门禁失败
 
@@ -93,17 +43,26 @@ pnpm run check:qms-arch -- --explain B-R1
 
 ### API 最小样板
 
-GET 的认证、Zod、错误响应样板见 [API 规范](api-conventions.md)。现有 CLOSE 写端点如下；放到新域时替换成该域已经登记的权限和服务，不把 inspection 的权限当通用权限：
+GET 的认证、Zod、错误响应样板见 [API 规范](api-conventions.md)。现有 CLOSE 写端点（`apps/backend/api/qms/inspection/requests/[id]/close.post.ts`）如下；放到新域时替换成该域已经登记的权限和服务，不把 inspection 的权限当通用权限：
 
 ```typescript
 import { INSPECTION_REQUEST_PERMISSION_CODES } from '@qgs/shared';
 import { defineEventHandler } from 'h3';
 import upstreamHandler from '~/modules/inspection/inspection-request-close.post.service';
 import { authorizeWrite } from '~/modules/rbac';
+import { logApiError } from '~/utils/api-logger';
+import { businessErrorResponse, isBusinessError } from '~/utils/business-error';
+import { internalServerErrorResponse } from '~/utils/response';
 
 export default defineEventHandler(async (event) => {
-  await authorizeWrite(event, INSPECTION_REQUEST_PERMISSION_CODES.CLOSE);
-  return upstreamHandler(event);
+  try {
+    await authorizeWrite(event, INSPECTION_REQUEST_PERMISSION_CODES.CLOSE);
+    return await upstreamHandler(event);
+  } catch (error) {
+    logApiError('inspection-request-close-auth', error, undefined, event);
+    if (isBusinessError(error)) return businessErrorResponse(event, error);
+    return internalServerErrorResponse(event, '关闭报检单失败');
+  }
 });
 ```
 
@@ -111,37 +70,45 @@ export default defineEventHandler(async (event) => {
 
 ### Service 最小样板
 
-先从已有 `inspection-request-responsibility-options.service.ts` 的公开方法开始：类型来自共享包，调用其他模块的公开服务，不直接查询其表。下面是现有实现的最小责任分支，可以直接用来理解或测试：
+先从已有 `inspection-request-responsibility-options.service.ts` 的公开方法开始：类型来自共享包，调用其他模块的公开服务，不直接查询其表。下面是该文件的真实实现：
 
 ```typescript
-import type { InspectionIssueResponsibilityType } from '@qgs/shared';
+import type {
+  InspectionIssueResponsibilityType,
+  InspectionRequestResponsibilityOptions,
+} from '@qgs/shared';
 
 import { getInspectionRequestResponsibilitySupplierCategory } from '@qgs/shared';
 import { DeptService } from '~/modules/dept';
 import { SupplierService } from '~/modules/supplier';
 
-export async function listResponsibilityOptions(options: {
-  keyword?: string;
-  responsibilityType: InspectionIssueResponsibilityType;
-}) {
-  const keyword = String(options.keyword || '').trim();
-  const category = getInspectionRequestResponsibilitySupplierCategory(
-    options.responsibilityType,
-  );
-  const [departments, suppliers] = await Promise.all([
-    options.responsibilityType === 'OUTSOURCING_UNIT'
-      ? Promise.resolve([])
-      : DeptService.listActiveOptions(keyword),
-    category
-      ? SupplierService.listActiveOptions({ category, keyword })
-      : Promise.resolve([]),
-  ]);
-  return {
-    departments,
-    responsibilityType: options.responsibilityType,
-    suppliers,
-  };
-}
+export const InspectionRequestResponsibilityOptionsService = {
+  async list(options: {
+    keyword?: string;
+    responsibilityType: InspectionIssueResponsibilityType;
+  }): Promise<InspectionRequestResponsibilityOptions> {
+    const keyword = String(options.keyword || '').trim();
+    const supplierCategory = getInspectionRequestResponsibilitySupplierCategory(
+      options.responsibilityType,
+    );
+    const [departments, suppliers] = await Promise.all([
+      options.responsibilityType === 'OUTSOURCING_UNIT'
+        ? Promise.resolve([])
+        : DeptService.listActiveOptions(keyword),
+      supplierCategory
+        ? SupplierService.listActiveOptions({
+            category: supplierCategory,
+            keyword,
+          })
+        : Promise.resolve([]),
+    ]);
+    return {
+      departments,
+      responsibilityType: options.responsibilityType,
+      suppliers,
+    };
+  },
+};
 ```
 
 复杂写业务不要把这个只读样板当作关闭事务模板。关闭业务应沿用现有 `InspectionRequestCloseService.closeRequest`，特别保留以下结构：
@@ -164,7 +131,7 @@ if (guard.count === 0)
 
 ### 测试最小样板
 
-文件与被测 Service 同目录。以下例子测试真实公开服务，mock 两个模块边界，验证外协分支不会读取内部部门：
+文件与被测 Service 同目录。以下结构取自现有测试：调用真实公开服务，只 mock 模块边界，断言分支行为而不是复述 mock 的返回值：
 
 ```typescript
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -180,23 +147,26 @@ vi.mock('~/modules/supplier', () => ({
   SupplierService: { listActiveOptions: vi.fn() },
 }));
 
-describe('responsibility options', () => {
-  beforeEach(() => vi.clearAllMocks());
+describe('inspection request responsibility options', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(SupplierService.listActiveOptions).mockResolvedValue([]);
+  });
 
   it('loads external options without reading internal departments', async () => {
-    vi.mocked(SupplierService.listActiveOptions).mockResolvedValue([]);
     const result = await InspectionRequestResponsibilityOptionsService.list({
       responsibilityType: 'OUTSOURCING_UNIT',
     });
+
     expect(DeptService.listActiveOptions).not.toHaveBeenCalled();
-    expect(SupplierService.listActiveOptions).toHaveBeenCalledOnce();
     expect(result.departments).toEqual([]);
-    expect(result.suppliers).toEqual([]);
   });
 });
 ```
 
-直接导入 `~/utils/prisma` 的测试必须在同文件 mock Prisma，模板见 [测试标准](testing.md)。定向检查从仓库根执行：
+断言重点在“哪条分支读了什么、没读什么、对外返回什么”。仅让 mock 返回某个值再断言结果等于该值（mock 回声），或把实现细节复制进断言，都不构成行为验证。其他真实公开服务的测试可参考同目录已有用例。
+
+直接导入 `~/utils/prisma` 的测试必须在同文件 mock Prisma（CONSTRAINTS B-TEST3），断言与 mock 边界要点见 [测试标准](testing.md)。定向检查从仓库根执行：
 
 ```bash
 rtk vitest run apps/backend/modules/inspection/inspection-request-responsibility-options.service.test.ts

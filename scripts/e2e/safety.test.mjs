@@ -1,7 +1,16 @@
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { expect, it } from 'vitest';
 
+import {
+  ownerLabel as backendOwnerLabel,
+  backends,
+  createArgs,
+  resolveContainerBackend,
+} from './container-backend.mjs';
 import { assertOwnedResource, assertTarget, ownerLabel } from './safety.mjs';
 
 function target() {
@@ -151,3 +160,145 @@ for (const [description, change] of [
     expect(() => assertOwnedResource(env, 'mysql', row)).toThrow();
   });
 }
+
+it('keeps a single owner label shared by both engines', () => {
+  expect(backendOwnerLabel).toBe(ownerLabel);
+});
+
+it('pins the loopback publish, owner label and memory limit for both engines', () => {
+  const config = {
+    name: 'qgs-e2e-owner-mysql',
+    owner: 'owner',
+    publish: '127.0.0.1:45001:3306',
+    memory: '1G',
+    envNames: ['MYSQL_DATABASE'],
+    image: 'mysql:8.0',
+    commandArgs: [],
+  };
+  const args = createArgs(config);
+  expect(args).toEqual([
+    'create',
+    '--name',
+    config.name,
+    '--label',
+    `${ownerLabel}=owner`,
+    '--publish',
+    config.publish,
+    '--memory',
+    '1G',
+    '-e',
+    'MYSQL_DATABASE',
+    'mysql:8.0',
+  ]);
+  // A public bind would break the loopback-only isolation invariant.
+  expect(args.join(' ')).not.toContain('0.0.0.0');
+});
+
+it('adds an explicit entrypoint only when one is requested', () => {
+  expect(
+    createArgs({
+      name: 'n',
+      owner: 'o',
+      publish: '127.0.0.1:45002:6379',
+      memory: '256M',
+      envNames: ['REDIS_PASSWORD'],
+      image: 'redis:alpine',
+      entrypoint: '/bin/sh',
+      commandArgs: ['-c', 'exec redis-server'],
+    }),
+  ).toEqual([
+    'create',
+    '--name',
+    'n',
+    '--label',
+    `${ownerLabel}=o`,
+    '--publish',
+    '127.0.0.1:45002:6379',
+    '--memory',
+    '256M',
+    '-e',
+    'REDIS_PASSWORD',
+    '--entrypoint',
+    '/bin/sh',
+    'redis:alpine',
+    '-c',
+    'exec redis-server',
+  ]);
+});
+
+it('shapes Docker inspect output like Apple configuration output', () => {
+  const env = target();
+  const normalized = backends.docker.normalizeInspect({
+    Name: `/${env.QGS_E2E_MYSQL_CONTAINER}`,
+    Config: {
+      Labels: { [ownerLabel]: env.QGS_E2E_OWNER },
+      Image: 'mysql:8.0',
+    },
+    NetworkSettings: {
+      Ports: {
+        '3306/tcp': [{ HostIp: '127.0.0.1', HostPort: '45001' }],
+      },
+    },
+  });
+  expect(() => assertOwnedResource(env, 'mysql', normalized)).not.toThrow();
+});
+
+it('rejects a Docker container published on a public interface', () => {
+  const env = target();
+  const normalized = backends.docker.normalizeInspect({
+    Name: `/${env.QGS_E2E_MYSQL_CONTAINER}`,
+    Config: {
+      Labels: { [ownerLabel]: env.QGS_E2E_OWNER },
+      Image: 'mysql:8.0',
+    },
+    NetworkSettings: {
+      Ports: {
+        '3306/tcp': [{ HostIp: '0.0.0.0', HostPort: '45001' }],
+      },
+    },
+  });
+  expect(() => assertOwnedResource(env, 'mysql', normalized)).toThrow(
+    /ownership check failed/,
+  );
+});
+
+it('requires an explicit container backend', () => {
+  expect(() => resolveContainerBackend({ PATH: '/usr/bin' })).toThrow(
+    /QGS_E2E_CONTAINER_BACKEND/,
+  );
+  expect(() =>
+    resolveContainerBackend({
+      PATH: '/usr/bin',
+      QGS_E2E_CONTAINER_BACKEND: 'podman',
+    }),
+  ).toThrow(/QGS_E2E_CONTAINER_BACKEND/);
+});
+
+it('resolves only a backend whose binary is on PATH', () => {
+  // Use a stub instead of the real binary: this assertion is about resolution
+  // rules, and must behave the same on a macOS box without Docker installed.
+  const stubDirectory = mkdtempSync(join(tmpdir(), 'qgs-e2e-stub-'));
+  try {
+    writeFileSync(join(stubDirectory, 'docker'), '', { mode: 0o755 });
+    expect(
+      resolveContainerBackend({
+        PATH: stubDirectory,
+        QGS_E2E_CONTAINER_BACKEND: 'docker',
+      }).kind,
+    ).toBe('docker');
+    expect(() =>
+      resolveContainerBackend({
+        PATH: stubDirectory,
+        QGS_E2E_CONTAINER_BACKEND: 'apple',
+      }),
+    ).toThrow(/container binary on PATH/);
+  } finally {
+    rmSync(stubDirectory, { force: true, recursive: true });
+  }
+  expect(() =>
+    resolveContainerBackend({
+      PATH: '/nonexistent',
+      QGS_E2E_CONTAINER_BACKEND: 'docker',
+    }),
+  ).toThrow(/docker binary on PATH/);
+});

@@ -67,7 +67,7 @@ Prisma migration 只负责数据库结构。仅当一个幂等数据任务是**�
 2. 软删除：查询默认加 `where: { isDeleted: false }`
 3. 分页：`skip` + `take`，前端传 `page` + `pageSize`
 4. 批量写入用事务：`prisma.$transaction([])`
-5. 原始 SQL 用 `prisma.$queryRawUnsafe` / `$executeRawUnsafe`，必须参数化防注入
+5. 原始 SQL 必须参数化，优先使用 `prisma.$queryRaw` / `$executeRaw` 的 tagged template；禁止拼接用户输入，禁止 `$queryRawUnsafe` 与模板字符串组合。不要把 `Unsafe` API 名称当成推荐模式，技术红线见 [CONSTRAINTS.md](../CONSTRAINTS.md#字段与数据规范)。
 
 ## 历史身份旁路
 
