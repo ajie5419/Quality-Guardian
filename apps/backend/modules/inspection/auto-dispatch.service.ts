@@ -8,7 +8,10 @@ import {
   resolveDispatchTarget,
   SETTINGS_ID,
 } from './auto-dispatch-config.service';
-import { matchDispatchRule } from './auto-dispatch-rules';
+import {
+  dispatchResponsibilityKey,
+  matchDispatchRule,
+} from './auto-dispatch-rules';
 import { InspectionRequestDispatchService } from './inspection-request-dispatch.service';
 
 /** Only called for freshly committed submissions or approvals, never from a client command. */
@@ -20,7 +23,8 @@ export async function tryAutoDispatch(request: RequestRow) {
     !request.partId
   )
     return null;
-  const { processId, teamId, id } = request;
+  const { processId, id } = request;
+  const responsibilityKey = dispatchResponsibilityKey(request);
   let source = 'UNMATCHED';
   let ruleId = '';
   let reason = '未匹配启用的规则';
@@ -32,14 +36,22 @@ export async function tryAutoDispatch(request: RequestRow) {
     const candidates = await prisma.qms_auto_dispatch_rules.findMany({
       where: {
         isEnabled: true,
+        teamId: null,
         OR: [
-          ...(teamId ? [{ teamId, processId: null }] : []),
-          ...(processId ? [{ processId, teamId: null }] : []),
-          ...(teamId && processId ? [{ teamId, processId }] : []),
+          ...(responsibilityKey
+            ? [{ responsibilityKey, processId: null }]
+            : []),
+          ...(processId ? [{ processId, responsibilityKey: null }] : []),
+          ...(responsibilityKey && processId
+            ? [{ responsibilityKey, processId }]
+            : []),
         ],
       },
     });
-    const rule = matchDispatchRule(candidates, { processId, teamId });
+    const rule = matchDispatchRule(candidates, {
+      processId,
+      responsibilityKey,
+    });
     if (rule) {
       ruleId = rule.id;
       reason = '规则管理员已停用或权限不足';
@@ -58,7 +70,7 @@ export async function tryAutoDispatch(request: RequestRow) {
           condition: target.condition,
           version: settings.version,
           processId,
-          teamId,
+          responsibilityKey,
         },
       );
     }

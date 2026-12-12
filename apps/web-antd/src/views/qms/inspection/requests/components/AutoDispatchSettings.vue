@@ -40,18 +40,18 @@ const editor = ref<'preview' | 'rule'>();
 const result = ref('');
 const blank = (): DispatchRule => ({
   processId: null,
-  teamId: null,
+  responsibilityKey: null,
   inspectorId: '',
   remark: '',
   isEnabled: true,
 });
 const form = ref<DispatchRule>(blank());
 const selected = computed(() =>
-  Boolean(form.value.processId || form.value.teamId),
+  Boolean(form.value.processId || form.value.responsibilityKey),
 );
 const ranked = computed(() => {
   const rank = (rule: DispatchRule) =>
-    (rule.teamId ? 2 : 0) + (rule.processId ? 1 : 0);
+    (rule.responsibilityKey ? 2 : 0) + (rule.processId ? 1 : 0);
   return [...(config.value?.rules ?? [])].sort((a, b) => rank(b) - rank(a));
 });
 
@@ -97,7 +97,7 @@ function savedRule(rule: DispatchRule): DispatchChange {
     remark: rule.remark || '',
     isEnabled: rule.isEnabled,
     processId: rule.processId || null,
-    teamId: rule.teamId || null,
+    responsibilityKey: rule.responsibilityKey || null,
   };
 }
 
@@ -126,7 +126,7 @@ async function submit() {
   try {
     const response = await previewDispatch({
       processId: form.value.processId || null,
-      teamId: form.value.teamId || null,
+      responsibilityKey: form.value.responsibilityKey || null,
     });
     result.value = response.message;
   } catch (error) {
@@ -202,7 +202,7 @@ async function submit() {
             <div class="min-w-0 flex-1 basis-72 break-words">
               <div class="mb-1 text-xs text-gray-500">
                 工序 · {{ label(config.processes, rule.processId) }} · 班组 ·
-                {{ label(config.teams, rule.teamId) }}
+                {{ label(config.teams, rule.responsibilityKey) }}
               </div>
               <strong class="font-medium">{{
                 label(config.inspectors, rule.inspectorId)
@@ -257,7 +257,10 @@ async function submit() {
             : '工序与班组至少选一项，留空表示全部。'
         }}
       </p>
-      <div v-for="field in ['processId', 'teamId'] as const" :key="field">
+      <div
+        v-for="field in ['processId', 'responsibilityKey'] as const"
+        :key="field"
+      >
         <div class="mb-1">{{ field === 'processId' ? '工序' : '班组' }}</div>
         <Select
           :value="form[field] || undefined"

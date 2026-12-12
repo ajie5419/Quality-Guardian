@@ -1,10 +1,10 @@
-import type { Prisma } from '@prisma/client';
 import type { EventHandlerRequest, H3Event } from 'h3';
 import type { ResolvedDataScope } from '~/modules/data-scope';
 import type { UserSession } from '~/utils/jwt-utils';
 
 import type { AuthorizedSourceContext } from './inspection-request-close-effects.service';
 
+import { Prisma } from '@prisma/client';
 import { TASK_DISPATCH_STATUS } from '@qgs/shared';
 import { z } from 'zod';
 import { PartMasterService } from '~/modules/part-master';
@@ -15,6 +15,7 @@ import { BusinessError } from '~/utils/business-error';
 import { buildGovernedWriteFieldsForTable } from '~/utils/governed-write';
 import prisma from '~/utils/prisma';
 
+import { dispatchResponsibilityKey } from './auto-dispatch-rules';
 import {
   INSPECTION_REQUEST_STATUS,
   mapInspectionRequest,
@@ -68,8 +69,8 @@ export const InspectionRequestDispatchService = {
     automatic?: {
       condition: string;
       processId: null | string;
+      responsibilityKey: null | string;
       ruleId: string;
-      teamId: null | string;
       version: number;
     },
   ) {
@@ -160,7 +161,7 @@ export const InspectionRequestDispatchService = {
         request.inspectorId ||
         request.dispatchTaskId ||
         request.processId !== automatic.processId ||
-        request.teamId !== automatic.teamId)
+        dispatchResponsibilityKey(request) !== automatic.responsibilityKey)
     )
       throw new BusinessError('CONFLICT', '任务已变化', 409);
 
@@ -184,18 +185,26 @@ export const InspectionRequestDispatchService = {
             ruleId: automatic.ruleId,
             condition: automatic.condition,
             process: request.processName,
-            team: request.team || '',
+            team:
+              (request.responsibilityType === 'INTERNAL_DEPARTMENT'
+                ? request.responsibleDepartment
+                : request.supplierName) || '',
             processId: request.processId,
-            teamId: request.teamId,
+            responsibilityKey: automatic.responsibilityKey,
           }
         : {}),
     };
     const updated = await prisma.$transaction(async (tx) => {
       if (automatic) {
-        const settings = await tx.qms_auto_dispatch_settings.findUnique({
-          where: { id: 'inspection' },
-        });
-        if (!settings?.isEnabled || settings.version !== automatic.version)
+        // A locking read sees the latest committed version and holds the same
+        // row that configuration changes update until both dispatch writes commit.
+        // qms-arch-allow R-SCOPE-RAW: Only the global settings row is locked. The request update below retains its data scope.
+        const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+          SELECT id FROM qms_auto_dispatch_settings
+          WHERE id = ${'inspection'} AND isEnabled = TRUE AND version = ${automatic.version}
+          FOR UPDATE
+        `);
+        if (locked.length !== 1)
           throw new BusinessError('CONFLICT', '自动派单配置已变更', 409);
       }
       const result = await tx.qms_inspection_requests.updateMany({

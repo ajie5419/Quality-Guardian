@@ -71,7 +71,7 @@ export const DeptService = {
     });
   },
 
-  async listActiveOptions(keyword = '') {
+  async listActiveOptions(keyword = '', limit: null | number = 100) {
     const normalizedKeyword = keyword.trim();
     const departments = await prisma.departments.findMany({
       where: {
@@ -81,7 +81,7 @@ export const DeptService = {
       },
       orderBy: { name: 'asc' },
       select: { id: true, name: true },
-      take: 100,
+      take: limit ?? undefined,
     });
     return departments.map((department) => ({
       label: department.name,

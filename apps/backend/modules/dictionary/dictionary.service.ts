@@ -196,14 +196,6 @@ export const DictionaryService = {
     return items;
   },
 
-  async listActiveTeams(id?: string) {
-    return prisma.dictionaries.findMany({
-      where: { dictType: 'team', id, isDeleted: false, status: 1 },
-      orderBy: [{ sort: 'asc' }, { dictKey: 'asc' }],
-      select: { id: true, dictKey: true },
-    });
-  },
-
   async list(params: DictionaryListQuery) {
     const page = Math.max(1, Number(params.page || 1));
     const pageSize = Math.max(1, Number(params.pageSize || 20));

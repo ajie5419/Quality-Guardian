@@ -1,11 +1,13 @@
 import type { H3Event } from 'h3';
 import type { UserSession } from '~/utils/jwt-utils';
 
-import { isSystemAdmin } from '@qgs/shared';
+import { isSystemAdmin, SUPPLIER_CATEGORY } from '@qgs/shared';
 import { DataScopeService } from '~/modules/data-scope';
-import { DictionaryService } from '~/modules/dictionary';
+import { DeptService } from '~/modules/dept';
 import { ProcessMasterService } from '~/modules/process-master';
 import { RbacService } from '~/modules/rbac';
+import { SupplierService } from '~/modules/supplier';
+import { SupplierIdentityService } from '~/modules/supplier-identity';
 import { recordBusinessAuditLog } from '~/modules/system-log';
 import { UserService } from '~/modules/user';
 import { logApiError } from '~/utils/api-logger';
@@ -48,6 +50,35 @@ export async function dispatchActor(id: string) {
   return { actor, scope: { ...scope, module: 'inspection' } };
 }
 
+/** The rule picker is local-search, so the paged public dropdown limit does not apply. */
+async function listDispatchResponsibilities() {
+  const [departments, outsourcing, suppliers] = await Promise.all([
+    DeptService.listActiveOptions('', null),
+    SupplierService.listActiveOptions(
+      { category: SUPPLIER_CATEGORY.OUTSOURCING },
+      null,
+    ),
+    SupplierService.listActiveOptions(
+      { category: SUPPLIER_CATEGORY.SUPPLIER },
+      null,
+    ),
+  ]);
+  return [
+    ...departments.map((o) => ({
+      value: `INTERNAL_DEPARTMENT:${o.value}`,
+      label: `内部 · ${o.label}`,
+    })),
+    ...outsourcing.map((o) => ({
+      value: `OUTSOURCING_UNIT:${o.value}`,
+      label: `外协 · ${o.label}`,
+    })),
+    ...suppliers.map((o) => ({
+      value: `SUPPLIER:${o.value}`,
+      label: `供应商 · ${o.label}`,
+    })),
+  ];
+}
+
 export async function readAutoDispatchConfig(user: UserSession) {
   await dispatchActor(String(user.id));
   const [[settings, rules], processes, teams, inspectors] = await Promise.all([
@@ -56,11 +87,12 @@ export async function readAutoDispatchConfig(user: UserSession) {
         where: { id: SETTINGS_ID },
       }),
       prisma.qms_auto_dispatch_rules.findMany({
+        where: { teamId: null },
         orderBy: { createdAt: 'desc' },
       }),
     ]),
     ProcessMasterService.listActiveOptions(),
-    DictionaryService.listActiveTeams(),
+    listDispatchResponsibilities(),
     UserService.listDispatchInspectors(),
   ]);
   return {
@@ -68,7 +100,7 @@ export async function readAutoDispatchConfig(user: UserSession) {
     version: settings?.version ?? 0,
     rules,
     processes: processes.map((p) => ({ value: p.id, label: p.name })),
-    teams: teams.map((t) => ({ value: t.id, label: t.dictKey })),
+    teams,
     inspectors: inspectors.map((i) => ({
       value: i.id,
       label: i.realName ? `${i.realName} (${i.username})` : i.username,
@@ -76,21 +108,43 @@ export async function readAutoDispatchConfig(user: UserSession) {
   };
 }
 
+async function resolveResponsibilityLabel(key: string) {
+  const split = key.indexOf(':');
+  const type = key.slice(0, split);
+  const id = key.slice(split + 1);
+  if (type === 'INTERNAL_DEPARTMENT') {
+    const dept = await DeptService.findActiveById(id);
+    return dept?.id === id ? `内部 · ${dept.name}` : null;
+  }
+  const supplier = await SupplierIdentityService.resolveSupplierById(id);
+  if (supplier?.id !== id) return null;
+  if (
+    type === 'OUTSOURCING_UNIT' &&
+    supplier.category === SUPPLIER_CATEGORY.OUTSOURCING
+  )
+    return `外协 · ${supplier.name}`;
+  if (type === 'SUPPLIER' && supplier.category === SUPPLIER_CATEGORY.SUPPLIER)
+    return `供应商 · ${supplier.name}`;
+  return null;
+}
+
 export async function resolveDispatchTarget(rule: {
   inspectorId: string;
   processId: null | string;
-  teamId: null | string;
+  responsibilityKey: null | string;
 }) {
-  const [process, teams, inspectors] = await Promise.all([
+  const [process, team, inspectors] = await Promise.all([
     rule.processId ? ProcessMasterService.findActiveById(rule.processId) : null,
-    rule.teamId ? DictionaryService.listActiveTeams(rule.teamId) : [],
+    rule.responsibilityKey
+      ? resolveResponsibilityLabel(rule.responsibilityKey)
+      : null,
     UserService.listDispatchInspectors(rule.inspectorId),
   ]);
   const inspector = inspectors.find((i) => i.id === rule.inspectorId);
   if (
     !inspector ||
     (rule.processId && process?.id !== rule.processId) ||
-    (rule.teamId && teams[0]?.id !== rule.teamId)
+    (rule.responsibilityKey && !team)
   ) {
     throw new BusinessError(
       'BAD_REQUEST',
@@ -99,7 +153,7 @@ export async function resolveDispatchTarget(rule: {
     );
   }
   return {
-    condition: [process?.name, teams[0]?.dictKey].filter(Boolean).join(' + '),
+    condition: [process?.name, team].filter(Boolean).join(' + '),
     inspector: inspector.realName || inspector.username,
   };
 }
@@ -114,12 +168,12 @@ export async function changeAutoDispatch(
   if (!parsed.success)
     throw new BusinessError('BAD_REQUEST', '自动派单参数无效', 400);
   const cmd = parsed.data;
-  if ('processId' in cmd && !cmd.processId && !cmd.teamId)
+  if ('processId' in cmd && !cmd.processId && !cmd.responsibilityKey)
     throw new BusinessError('BAD_REQUEST', '请至少选择工序或班组', 400);
   if (cmd.action === 'preview') {
     const rule = matchDispatchRule(
       await prisma.qms_auto_dispatch_rules.findMany({
-        where: { isEnabled: true },
+        where: { isEnabled: true, teamId: null },
       }),
       cmd,
     );
@@ -140,7 +194,7 @@ export async function changeAutoDispatch(
   if (cmd.action === 'save' && cmd.isEnabled)
     await resolveDispatchTarget({
       processId: cmd.processId,
-      teamId: cmd.teamId,
+      responsibilityKey: cmd.responsibilityKey,
       inspectorId: cmd.inspectorId,
     });
   const updatedBy = String(actor.id);
@@ -164,19 +218,24 @@ export async function changeAutoDispatch(
       throw new BusinessError('CONFLICT', '配置已变更，请刷新后重试', 409);
     if (cmd.action === 'switch') return SETTINGS_ID;
     const rules = tx.qms_auto_dispatch_rules;
-    if (cmd.id && !(await rules.findUnique({ where: { id: cmd.id } })))
+    if (
+      cmd.id &&
+      !(await rules.findUnique({ where: { id: cmd.id, teamId: null } }))
+    )
       throw new BusinessError('NOT_FOUND', '规则不存在', 404);
     if (cmd.action === 'delete') {
       await rules.delete({ where: { id: cmd.id } });
       return cmd.id;
     }
-    const { processId, teamId, inspectorId, isEnabled, remark } = cmd;
+    const { processId, responsibilityKey, inspectorId, isEnabled, remark } =
+      cmd;
     if (
       isEnabled &&
       (await rules.findFirst({
         where: {
           processId,
-          teamId,
+          teamId: null,
+          responsibilityKey,
           isEnabled,
           ...(cmd.id ? { NOT: { id: cmd.id } } : {}),
         },
@@ -186,7 +245,7 @@ export async function changeAutoDispatch(
     }
     const data = {
       processId,
-      teamId,
+      responsibilityKey,
       inspectorId,
       isEnabled,
       remark,

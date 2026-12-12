@@ -4,7 +4,7 @@ import { QMS_API } from './constants';
 
 export interface DispatchCondition {
   processId: null | string;
-  teamId: null | string;
+  responsibilityKey: null | string;
 }
 
 export interface DispatchRule extends DispatchCondition {

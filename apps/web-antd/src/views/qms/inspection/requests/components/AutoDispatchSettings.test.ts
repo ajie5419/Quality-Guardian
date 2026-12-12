@@ -20,7 +20,7 @@ const config = {
   isEnabled: false,
   version: 3,
   processes: [{ value: 'p', label: '焊接' }],
-  teams: [{ value: 't', label: '一班' }],
+  teams: [{ value: 'INTERNAL_DEPARTMENT:t', label: '一班' }],
   inspectors: [{ value: 'qc', label: '陈七' }],
   rules: [],
 };
@@ -60,7 +60,7 @@ it('previews without persisting a rule while the master switch is off', async ()
   await flushPromises();
   expect(api.previewDispatch).toHaveBeenCalledWith({
     processId: 'p',
-    teamId: null,
+    responsibilityKey: null,
   });
   expect(api.changeDispatchConfig).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain('命中焊接');
@@ -72,7 +72,7 @@ it('requires a condition and an inspector and saves canonical identifiers', asyn
   await click('新增规则');
   const modal = wrapper.getComponent(Modal);
   const fields = wrapper.findAllComponents(Select);
-  fields[1]!.vm.$emit('change', 't');
+  fields[1]!.vm.$emit('change', 'INTERNAL_DEPARTMENT:t');
   await nextTick();
   expect(modal.props('okButtonProps')?.disabled).toBe(true);
   fields[2]!.vm.$emit('change', 'qc');
@@ -83,7 +83,7 @@ it('requires a condition and an inspector and saves canonical identifiers', asyn
   expect(api.changeDispatchConfig).toHaveBeenCalledWith(
     expect.objectContaining({
       action: 'save',
-      teamId: 't',
+      responsibilityKey: 'INTERNAL_DEPARTMENT:t',
       processId: null,
       inspectorId: 'qc',
       isEnabled: true,

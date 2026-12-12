@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => {
     qms_task_dispatches: { create: vi.fn(), updateMany: vi.fn() },
     users: { findFirst: vi.fn() },
     $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
   };
   return {
     db,
@@ -67,9 +68,24 @@ vi.mock('~/modules/system-log/audit-log', () => ({
 vi.mock('~/modules/part-master', () => ({
   PartMasterService: { assertActive: vi.fn() },
 }));
-vi.mock('~/modules/dictionary', () => ({
-  DictionaryService: {
-    listActiveTeams: async () => [{ id: 't', dictKey: 'Team A' }],
+vi.mock('~/modules/dept', () => ({
+  DeptService: {
+    listActiveOptions: async () => [{ value: 't', label: 'Team A' }],
+    findActiveById: async () => ({ id: 't', name: 'Team A' }),
+  },
+}));
+vi.mock('~/modules/supplier', () => ({
+  SupplierService: {
+    listActiveOptions: async () => [{ value: 's', label: 'Supplier A' }],
+  },
+}));
+vi.mock('~/modules/supplier-identity', () => ({
+  SupplierIdentityService: {
+    resolveSupplierById: async (id: string) => ({
+      id,
+      category: id === 's' ? 'Supplier' : 'Outsourcing',
+      name: 'Supplier A',
+    }),
   },
 }));
 vi.mock('~/modules/process-master', () => ({
@@ -99,9 +115,13 @@ const request = {
   status: 'SUBMITTED',
   priority: 2,
   processId: 'p',
-  teamId: 't',
+  teamId: null,
+  responsibilityType: 'INTERNAL_DEPARTMENT',
+  responsibleDepartmentId: 't',
+  responsibleDepartment: 'Team A',
+  supplierId: null,
   processName: 'Weld',
-  team: 'Team A',
+  team: '',
   partId: 'part',
   updatedAt: new Date(),
   workOrderNumber: 'WO1',
@@ -109,7 +129,7 @@ const request = {
 const rule = {
   id: 'r',
   processId: 'p',
-  teamId: 't',
+  responsibilityKey: 'INTERNAL_DEPARTMENT:t',
   inspectorId: 'qc',
   updatedBy: 'admin',
   isEnabled: true,
@@ -122,6 +142,7 @@ const command = (body: unknown) => changeAutoDispatch({} as any, admin, body);
 
 beforeEach(() => {
   vi.resetAllMocks();
+  db.$queryRaw.mockResolvedValue([{ id: 'inspection' }]);
   db.$transaction.mockImplementation((arg) =>
     typeof arg === 'function' ? arg(db) : Promise.all(arg),
   );
@@ -154,22 +175,26 @@ beforeEach(() => {
 
 describe('automatic inspection assignment', () => {
   it('matches canonical IDs in combination, team, process order regardless of rule order', () => {
+    const input = {
+      processId: 'p',
+      responsibilityKey: 'INTERNAL_DEPARTMENT:t',
+    };
     const team = { ...rule, processId: null };
-    const process = { ...rule, teamId: null };
-    expect(matchDispatchRule([process, rule, team], request)).toBe(rule);
+    const process = { ...rule, responsibilityKey: null };
+    expect(matchDispatchRule([process, rule, team], input)).toBe(rule);
     expect(
-      matchDispatchRule(
-        [process, team, { ...rule, isEnabled: false }],
-        request,
-      ),
+      matchDispatchRule([process, team, { ...rule, isEnabled: false }], input),
     ).toBe(team);
     expect(
-      matchDispatchRule([process, team], { processId: 'p', teamId: null }),
+      matchDispatchRule([process, team], {
+        processId: 'p',
+        responsibilityKey: null,
+      }),
     ).toBe(process);
     expect(
       matchDispatchRule([rule, team, process], {
         processId: null,
-        teamId: null,
+        responsibilityKey: null,
       }),
     ).toBeUndefined();
   });
@@ -197,6 +222,10 @@ describe('automatic inspection assignment', () => {
     expect(await tryAutoDispatch(request)).toMatchObject({
       status: 'DISPATCHED',
     });
+    expect(db.$queryRaw.mock.calls[0]?.[0].sql).toContain('FOR UPDATE');
+    expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      requests.updateMany.mock.invocationCallOrder[0]!,
+    );
     expect(requests.updateMany).toHaveBeenCalledWith({
       where: expect.objectContaining({
         id: 'req',
@@ -213,7 +242,7 @@ describe('automatic inspection assignment', () => {
           expect.objectContaining({
             source: 'AUTO',
             ruleId: 'r',
-            condition: 'Weld + Team A',
+            condition: 'Weld + 内部 · Team A',
           }),
         ],
       }),
@@ -222,6 +251,39 @@ describe('automatic inspection assignment', () => {
     expect(mocks.notify).toHaveBeenCalledWith(
       expect.objectContaining({ openid: 'openid', dispatcher: '系统自动派单' }),
     );
+  });
+  it.each([
+    ['INTERNAL_DEPARTMENT', null, 't'],
+    ['OUTSOURCING_UNIT', 'o', 'o'],
+    ['SUPPLIER', 's', 's'],
+  ])(
+    'matches V2 %s with no legacy TEAM and no process filter',
+    async (responsibilityType, supplierId, id) => {
+      const row = { ...request, responsibilityType, supplierId, teamId: null };
+      requests.findFirst.mockResolvedValue(row);
+      const responsibilityKey = `${responsibilityType}:${id}`;
+      rules.findMany.mockResolvedValue([
+        { ...rule, processId: null, responsibilityKey },
+      ]);
+      expect(await tryAutoDispatch(row)).toMatchObject({
+        status: 'DISPATCHED',
+      });
+      expect(rules.findMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({
+          OR: expect.arrayContaining([{ processId: null, responsibilityKey }]),
+        }),
+      });
+    },
+  );
+  it('does not use a default department or TEAM for external responsibility', async () => {
+    const row = {
+      ...request,
+      teamId: 't',
+      responsibilityType: 'SUPPLIER',
+      supplierId: 't',
+    };
+    expect(await tryAutoDispatch(row)).toBeNull();
+    expect(mocks.notify).not.toHaveBeenCalled();
   });
   it('records a miss for manual handling', async () => {
     rules.findMany.mockResolvedValue([]);
@@ -247,11 +309,7 @@ describe('automatic inspection assignment', () => {
     if (mode === 'scope') mocks.scope.mockResolvedValue({ scopeType: 'DEPT' });
     if (mode === 'role') mocks.roles.mockResolvedValue([]);
     if (mode === 'permission') mocks.permissions.mockResolvedValue([]);
-    if (mode === 'changed')
-      settings.findUnique.mockResolvedValueOnce({
-        isEnabled: true,
-        version: 0,
-      });
+    if (mode === 'changed') db.$queryRaw.mockResolvedValueOnce([]);
     if (mode === 'material')
       requests.findFirst.mockResolvedValue({
         ...request,
@@ -283,8 +341,12 @@ describe('dispatch settings', () => {
   it('previews with the switch off and performs no writes', async () => {
     settings.findUnique.mockResolvedValue({ isEnabled: false });
     expect(
-      await command({ action: 'preview', processId: 'p', teamId: 't' }),
-    ).toEqual({ message: '命中「Weld + Team A」，将派给 Chen' });
+      await command({
+        action: 'preview',
+        processId: 'p',
+        responsibilityKey: 'INTERNAL_DEPARTMENT:t',
+      }),
+    ).toEqual({ message: '命中「Weld + 内部 · Team A」，将派给 Chen' });
     expect(db.$transaction).not.toHaveBeenCalled();
     expect(mocks.notify).not.toHaveBeenCalled();
   });
@@ -294,7 +356,7 @@ describe('dispatch settings', () => {
     rules.findFirst.mockResolvedValueOnce(rule);
     await expect(command(save)).rejects.toThrow('相同条件');
     await expect(
-      command({ ...save, teamId: null, processId: null }),
+      command({ ...save, responsibilityKey: null, processId: null }),
     ).rejects.toThrow('至少选择');
     expect(rules.update).not.toHaveBeenCalled();
   });
