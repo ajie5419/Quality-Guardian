@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { dispatchBacklog } from './auto-dispatch-backlog.service';
 import {
   changeAutoDispatch,
   readAutoDispatchConfig,
@@ -22,7 +23,10 @@ const mocks = vi.hoisted(() => {
       update: vi.fn(),
       delete: vi.fn(),
     },
+    qms_inspection_material_requests: { updateMany: vi.fn() },
     qms_inspection_requests: {
+      count: vi.fn(),
+      findMany: vi.fn(),
       findFirst: vi.fn(),
       updateMany: vi.fn(),
       update: vi.fn(),
@@ -34,6 +38,7 @@ const mocks = vi.hoisted(() => {
   };
   return {
     db,
+    resolvePart: vi.fn(),
     roles: vi.fn(),
     permissions: vi.fn(),
     scope: vi.fn(),
@@ -54,7 +59,10 @@ vi.mock('~/modules/data-scope', () => ({
   requireAnalyticsUser: (input: any) => input.user,
 }));
 vi.mock('~/modules/rbac', () => ({
-  RbacService: { getUserRoles: mocks.roles },
+  RbacService: {
+    getUserRoles: mocks.roles,
+    getUserPermissionCodes: mocks.permissions,
+  },
 }));
 vi.mock('~/modules/rbac/rbac.service', () => ({
   RbacService: { getUserPermissionCodes: mocks.permissions },
@@ -66,7 +74,11 @@ vi.mock('~/modules/system-log/audit-log', () => ({
   recordBusinessAuditLog: mocks.audit,
 }));
 vi.mock('~/modules/part-master', () => ({
-  PartMasterService: { assertActive: vi.fn() },
+  PartMasterService: {
+    assertActive: vi.fn(),
+    inspectAutomaticName: vi.fn(),
+    resolveAutomaticName: mocks.resolvePart,
+  },
 }));
 vi.mock('~/modules/dept', () => ({
   DeptService: {
@@ -381,5 +393,131 @@ describe('dispatch settings', () => {
     mocks.roles.mockResolvedValue([{ name: 'QC', status: 1 }]);
     await expect(command(save)).rejects.toThrow('管理员');
     expect(db.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('automatic material approval and backlog', () => {
+  const pending = {
+    ...request,
+    category: 'INCOMING',
+    partId: null,
+    materialRequest: { status: 'PENDING', requestedName: 'Bearing' },
+  };
+  const approvedRule = { ...rule, isAutoApprovalEnabled: true };
+  const preview = { action: 'preview' };
+  const item = {
+    id: request.id,
+    updatedAt: request.updatedAt.toISOString(),
+    ruleId: rule.id,
+    approve: true,
+  };
+  const batch = {
+    action: 'execute',
+    confirmed: true,
+    items: [item],
+    version: 1,
+    notify: false,
+  };
+  const run = (body: unknown) => dispatchBacklog({} as any, admin, body);
+  beforeEach(() => {
+    mocks.permissions.mockResolvedValue([
+      'QMS:Inspection:Requests:Dispatch',
+      'QMS:Inspection:MaterialRequests:Approve',
+    ]);
+    rules.findMany.mockResolvedValue([approvedRule]);
+    requests.findMany.mockResolvedValue([pending]);
+    requests.count.mockResolvedValue(1);
+    requests.findFirst.mockResolvedValue(pending);
+    mocks.resolvePart.mockResolvedValue({
+      part: { id: 'part', name: 'Bearing' },
+      mode: 'CREATE',
+    });
+    db.qms_inspection_material_requests.updateMany.mockResolvedValue({
+      count: 1,
+    });
+  });
+  it('leaves unapproved rules and non-incoming applications for manual review', async () => {
+    await tryAutoDispatch({ ...pending, category: 'PROCESS' });
+    rules.findMany.mockResolvedValue([rule]);
+    await tryAutoDispatch(pending);
+    expect(mocks.resolvePart).not.toHaveBeenCalled();
+    expect(requests.updateMany).not.toHaveBeenCalled();
+  });
+  it('requires material approval permission to opt in and to execute', async () => {
+    mocks.permissions.mockResolvedValue(['QMS:Inspection:Requests:Dispatch']);
+    await expect(
+      command({ ...approvedRule, action: 'save', version: 1 }),
+    ).rejects.toThrow('物料审核');
+    await expect(run(batch)).rejects.toThrow('物料审核');
+    await tryAutoDispatch(pending);
+    expect(mocks.resolvePart).not.toHaveBeenCalled();
+  });
+  it('approves an incoming request in the dispatch transaction', async () => {
+    await tryAutoDispatch(pending);
+    expect(mocks.resolvePart).toHaveBeenCalledWith('Bearing', 'r', db);
+    expect(db.qms_inspection_material_requests.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          inspectionRequestId: 'req',
+          requestedName: 'Bearing',
+          status: 'PENDING',
+        },
+        data: expect.objectContaining({
+          reviewedById: 'admin',
+          status: 'APPROVED',
+          resolvedPartId: 'part',
+        }),
+      }),
+    );
+    expect(mocks.notify).toHaveBeenCalledOnce();
+  });
+  it('previews without side effects and dispatches only after confirmation', async () => {
+    expect(await run(preview)).toMatchObject({
+      total: 1,
+      items: [{ approve: true, inspector: 'Chen' }],
+    });
+    expect(mocks.resolvePart).not.toHaveBeenCalled();
+    await expect(run({ ...batch, confirmed: false })).rejects.toThrow('确认');
+    expect(await run(batch)).toMatchObject({
+      completed: ['req'],
+      approved: 1,
+      skipped: 0,
+    });
+    expect(mocks.notify).not.toHaveBeenCalled();
+  });
+  it('blocks changed rules and skips changed requests without rewriting history', async () => {
+    await expect(run({ ...batch, version: 0 })).rejects.toThrow('重新预览');
+    for (const patch of [
+      { ruleId: 'old' },
+      { approve: false },
+      { updatedAt: new Date(0).toISOString() },
+    ]) {
+      expect(
+        await run({ ...batch, items: [{ ...item, ...patch }] }),
+      ).toMatchObject({ skipped: 1 });
+    }
+    expect(requests.updateMany).not.toHaveBeenCalled();
+    expect(mocks.resolvePart).not.toHaveBeenCalled();
+  });
+  it('handles historical requests with a known material and optional notification', async () => {
+    requests.findMany.mockResolvedValue([request]);
+    requests.findFirst.mockResolvedValue(request);
+    expect(
+      await run({
+        ...batch,
+        notify: true,
+        items: [{ ...item, approve: false }],
+      }),
+    ).toMatchObject({ completed: ['req'], approved: 0 });
+    expect(mocks.notify).toHaveBeenCalledOnce();
+    expect(mocks.resolvePart).not.toHaveBeenCalled();
+  });
+  it('does not dispatch if approval was already completed elsewhere', async () => {
+    db.qms_inspection_material_requests.updateMany.mockResolvedValue({
+      count: 0,
+    });
+    expect(await run(batch)).toMatchObject({ skipped: 1 });
+    expect(db.qms_task_dispatches.create).not.toHaveBeenCalled();
+    expect(mocks.notify).not.toHaveBeenCalled();
   });
 });

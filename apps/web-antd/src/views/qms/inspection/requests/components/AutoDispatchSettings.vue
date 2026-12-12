@@ -32,6 +32,10 @@ import {
 } from '#/api/qms/auto-dispatch';
 import { useErrorHandler } from '#/hooks/useErrorHandler';
 
+import DispatchBacklog from './DispatchBacklog.vue';
+
+const emit = defineEmits<{ refreshed: [] }>();
+const backlog = ref(false);
 const { handleApiError } = useErrorHandler();
 const open = ref(false);
 const busy = ref(false);
@@ -42,6 +46,7 @@ const blank = (): DispatchRule => ({
   processId: null,
   responsibilityKey: null,
   inspectorId: '',
+  isAutoApprovalEnabled: false,
   remark: '',
   isEnabled: true,
 });
@@ -93,6 +98,7 @@ function savedRule(rule: DispatchRule): DispatchChange {
   return {
     action: 'save',
     id: rule.id,
+    isAutoApprovalEnabled: Boolean(rule.isAutoApprovalEnabled),
     inspectorId: rule.inspectorId,
     remark: rule.remark || '',
     isEnabled: rule.isEnabled,
@@ -109,6 +115,21 @@ async function change(command: DispatchChange) {
     editor.value = undefined;
     message.success('自动派单配置已更新');
     await load();
+    if (
+      config.value?.isEnabled &&
+      command.action !== 'delete' &&
+      command.isEnabled
+    ) {
+      Modal.confirm({
+        title: '是否匹配历史待派单？',
+        content: '先预览匹配结果，确认后才会审批物料或派单。',
+        okText: '预览历史任务',
+        cancelText: '暂不处理',
+        onOk: () => {
+          backlog.value = true;
+        },
+      });
+    }
   } catch (error) {
     handleApiError(error, '更新自动派单配置');
   } finally {
@@ -164,7 +185,7 @@ async function submit() {
               }}</Tag>
             </h3>
             <p class="m-0 text-xs leading-5 text-gray-500">
-              仅处理新提交或刚通过物料审批的报检单，已有任务不变。
+              新报检和物料审批通过后自动匹配。历史任务需单独预览并确认。
             </p>
           </div>
           <Switch
@@ -178,7 +199,12 @@ async function submit() {
         </section>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="font-medium">派单规则 · {{ ranked.length }}</div>
-          <div class="flex gap-2">
+          <div class="flex flex-wrap gap-2">
+            <Button
+              :disabled="!config.isEnabled || busy"
+              @click="backlog = true"
+              >匹配历史待派单</Button
+            >
             <Button @click="testMatch">测试规则匹配</Button>
             <Button type="primary" @click="edit()">新增规则</Button>
           </div>
@@ -207,6 +233,9 @@ async function submit() {
               <strong class="font-medium">{{
                 label(config.inspectors, rule.inspectorId)
               }}</strong>
+              <Tag v-if="rule.isAutoApprovalEnabled" color="blue"
+                >自动审批来料物料</Tag
+              >
               <div v-if="rule.remark" class="mt-1 text-xs text-gray-500">
                 {{ rule.remark }}
               </div>
@@ -235,6 +264,11 @@ async function submit() {
       <Empty v-else-if="!busy" description="配置加载失败，请刷新重试" />
     </Spin>
   </Drawer>
+  <DispatchBacklog
+    v-if="backlog"
+    @close="backlog = false"
+    @refreshed="emit('refreshed')"
+  />
   <Modal
     v-if="config"
     :open="!!editor"
@@ -302,6 +336,16 @@ async function submit() {
             show-count
           />
         </div>
+        <div class="flex items-center gap-3">
+          自动审批新物料
+          <Switch
+            v-model:checked="form.isAutoApprovalEnabled"
+            aria-label="自动审批新物料"
+          />
+        </div>
+        <p class="text-xs text-gray-500">
+          仅限命中本规则的来料报检。开启后可自动创建物料并派单，需具备物料审批权限。重名、停用、已删除或名称异常的物料保留人工审核。
+        </p>
         <div class="flex items-center gap-3">
           启用规则
           <Switch v-model:checked="form.isEnabled" aria-label="启用规则" />

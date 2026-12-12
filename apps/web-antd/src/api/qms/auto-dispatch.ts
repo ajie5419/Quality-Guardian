@@ -8,6 +8,7 @@ export interface DispatchCondition {
 }
 
 export interface DispatchRule extends DispatchCondition {
+  isAutoApprovalEnabled: boolean;
   isEnabled: boolean;
   id?: string;
   inspectorId: string;
@@ -41,3 +42,46 @@ export type DispatchChange =
   | { action: 'switch'; isEnabled: boolean };
 export const changeDispatchConfig = (change: DispatchChange, version: number) =>
   requestClient.post(path, { ...change, version });
+
+export interface BacklogItem {
+  id: string;
+  requestNo: string;
+  partName: string;
+  updatedAt: string;
+  approve?: boolean;
+  condition?: string;
+  inspector?: string;
+  ruleId?: string;
+  reason: string;
+}
+export interface BacklogPage {
+  next?: null | string;
+  version: number;
+  total: number;
+  items: BacklogItem[];
+}
+export interface BacklogResult {
+  completed: string[];
+  approved: number;
+  skipped: number;
+}
+const backlogPath = `${path}-backlog`;
+export const previewBacklog = (after?: string) =>
+  requestClient.post<BacklogPage>(backlogPath, { action: 'preview', after });
+export const executeBacklog = (
+  version: number,
+  rows: BacklogItem[],
+  notify: boolean,
+) =>
+  requestClient.post<BacklogResult>(backlogPath, {
+    action: 'execute',
+    version,
+    notify,
+    confirmed: true,
+    items: rows.map(({ id, ruleId, updatedAt, approve }) => ({
+      id,
+      ruleId,
+      updatedAt,
+      approve,
+    })),
+  });

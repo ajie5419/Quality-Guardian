@@ -2,6 +2,7 @@ import { normalizeListResponse } from '#/api/qms/adapters';
 import { requestClient } from '#/api/request';
 
 export interface PartMasterItem {
+  autoDispatchRuleId?: null | string;
   id: string;
   name: string;
   sort: number;

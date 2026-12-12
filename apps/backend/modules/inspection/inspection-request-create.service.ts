@@ -205,9 +205,7 @@ export const InspectionRequestCreateService = {
     if (!isPublic && userinfo) {
       await auditRequestCreate(event, userinfo, created);
     }
-    const dispatched = payload.requestedPartName
-      ? null
-      : await tryAutoDispatch(created);
+    const dispatched = await tryAutoDispatch(created);
     if (dispatched) {
       if (!('skipped' in dispatched))
         publishInspectionRequestCreated({

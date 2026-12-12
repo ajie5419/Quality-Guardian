@@ -16,6 +16,7 @@ import { buildGovernedWriteFieldsForTable } from '~/utils/governed-write';
 import prisma from '~/utils/prisma';
 
 import { dispatchResponsibilityKey } from './auto-dispatch-rules';
+import { approveForDispatch } from './auto-material.service';
 import {
   INSPECTION_REQUEST_STATUS,
   mapInspectionRequest,
@@ -68,6 +69,9 @@ export const InspectionRequestDispatchService = {
     dataScope?: ResolvedDataScope,
     automatic?: {
       condition: string;
+      expectedUpdatedAt?: Date;
+      notify?: boolean;
+      pendingName?: string;
       processId: null | string;
       responsibilityKey: null | string;
       ruleId: string;
@@ -110,7 +114,7 @@ export const InspectionRequestDispatchService = {
     const [request, inspector] = await Promise.all([
       prisma.qms_inspection_requests.findFirst({
         include: {
-          materialRequest: { select: { status: true } },
+          materialRequest: { select: { status: true, requestedName: true } },
           work_order: { select: { projectName: true } },
         },
         where: requestWhere,
@@ -127,7 +131,16 @@ export const InspectionRequestDispatchService = {
         '该报检任务当前状态不可派单或改派，请刷新后重试',
         400,
       );
-    if (request.materialRequest?.status === 'PENDING') {
+    const pendingName = automatic?.pendingName;
+    if (
+      pendingName &&
+      (request.category !== 'INCOMING' ||
+        request.partId ||
+        request.materialRequest?.status !== 'PENDING' ||
+        request.materialRequest.requestedName !== pendingName)
+    )
+      throw new BusinessError('CONFLICT', '物料申请已变化', 409);
+    if (!pendingName && request.materialRequest?.status === 'PENDING') {
       throw new BusinessError(
         'MATERIAL_APPROVAL_PENDING',
         'The material request is pending approval',
@@ -141,14 +154,14 @@ export const InspectionRequestDispatchService = {
         409,
       );
     }
-    if (!request.partId) {
+    if (!request.partId && !pendingName) {
       throw new BusinessError(
         'MATERIAL_ID_REQUIRED',
         'The inspection request does not have a canonical material identity',
         409,
       );
     }
-    await PartMasterService.assertActive(request.partId);
+    if (request.partId) await PartMasterService.assertActive(request.partId);
     if (!inspector) throw new BusinessError('BAD_REQUEST', '检验员不存在', 400);
 
     // Automatic intent is an internal argument, never derived from the request body.
@@ -160,6 +173,9 @@ export const InspectionRequestDispatchService = {
         request.status !== 'SUBMITTED' ||
         request.inspectorId ||
         request.dispatchTaskId ||
+        (automatic.expectedUpdatedAt &&
+          request.updatedAt.getTime() !==
+            automatic.expectedUpdatedAt.getTime()) ||
         request.processId !== automatic.processId ||
         dispatchResponsibilityKey(request) !== automatic.responsibilityKey)
     )
@@ -207,12 +223,22 @@ export const InspectionRequestDispatchService = {
         if (locked.length !== 1)
           throw new BusinessError('CONFLICT', '自动派单配置已变更', 409);
       }
+      const material =
+        automatic && pendingName
+          ? await approveForDispatch(tx, {
+              name: pendingName,
+              actorId: dispatcherId,
+              ruleId: automatic.ruleId,
+              requestId: id,
+            })
+          : undefined;
       const result = await tx.qms_inspection_requests.updateMany({
         where: {
           ...requestWhere,
           ...(automatic
             ? {
                 status: INSPECTION_REQUEST_STATUS.SUBMITTED,
+                partId: request.partId,
                 inspectorId: null,
                 dispatchTaskId: null,
               }
@@ -220,6 +246,7 @@ export const InspectionRequestDispatchService = {
           updatedAt: request.updatedAt,
         },
         data: {
+          ...material,
           dispatchedAt,
           dispatchHistory: [...history, entry],
           dispatcherId,
@@ -276,18 +303,19 @@ export const InspectionRequestDispatchService = {
       userId: userinfo.id,
     });
     const mapped = mapInspectionRequest(updated);
-    void WxSubscribeMessageService.sendDispatchAssigned({
-      dispatcher: automatic
-        ? '系统自动派单'
-        : updated.dispatcher?.realName ||
-          updated.dispatcher?.username ||
-          '系统',
-      openid: inspector.wxOpenId,
-      partName: mapped.partName,
-      projectName: request.work_order?.projectName || mapped.workOrderNumber,
-      requestNo: mapped.requestNo,
-      workOrderNumber: mapped.workOrderNumber,
-    });
+    if (automatic?.notify !== false)
+      void WxSubscribeMessageService.sendDispatchAssigned({
+        dispatcher: automatic
+          ? '系统自动派单'
+          : updated.dispatcher?.realName ||
+            updated.dispatcher?.username ||
+            '系统',
+        openid: inspector.wxOpenId,
+        partName: mapped.partName,
+        projectName: request.work_order?.projectName || mapped.workOrderNumber,
+        requestNo: mapped.requestNo,
+        workOrderNumber: mapped.workOrderNumber,
+      });
     return mapped;
   },
 };

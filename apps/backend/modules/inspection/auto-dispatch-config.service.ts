@@ -15,6 +15,7 @@ import { BusinessError } from '~/utils/business-error';
 import prisma from '~/utils/prisma';
 
 import { autoDispatchCommand, matchDispatchRule } from './auto-dispatch-rules';
+import { requireMaterialApproval } from './auto-material.service';
 import { InspectionRequestDispatchService } from './inspection-request-dispatch.service';
 
 export const SETTINGS_ID = 'inspection';
@@ -191,6 +192,8 @@ export async function changeAutoDispatch(
       throw error;
     }
   }
+  if (cmd.action === 'save' && cmd.isAutoApprovalEnabled)
+    await requireMaterialApproval(String(actor.id));
   if (cmd.action === 'save' && cmd.isEnabled)
     await resolveDispatchTarget({
       processId: cmd.processId,
@@ -244,6 +247,7 @@ export async function changeAutoDispatch(
       throw new BusinessError('CONFLICT', '已存在相同条件的启用规则', 409);
     }
     const data = {
+      isAutoApprovalEnabled: cmd.isAutoApprovalEnabled,
       processId,
       responsibilityKey,
       inspectorId,

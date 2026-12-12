@@ -83,6 +83,7 @@ it('requires a condition and an inspector and saves canonical identifiers', asyn
   expect(api.changeDispatchConfig).toHaveBeenCalledWith(
     expect.objectContaining({
       action: 'save',
+      isAutoApprovalEnabled: false,
       responsibilityKey: 'INTERNAL_DEPARTMENT:t',
       processId: null,
       inspectorId: 'qc',
@@ -91,4 +92,36 @@ it('requires a condition and an inspector and saves canonical identifiers', asyn
     3,
   );
   wrapper.unmount();
+});
+
+it('opts in per rule and prompts before opening backlog preview', async () => {
+  const prompt = vi
+    .spyOn(Modal, 'confirm')
+    .mockImplementation(() => ({ destroy: vi.fn(), update: vi.fn() }));
+  api.getDispatchConfig.mockResolvedValue({ ...config, isEnabled: true });
+  const { wrapper, click } = await setup();
+  try {
+    await click('新增规则');
+    const fields = wrapper.findAllComponents(Select);
+    fields[0]!.vm.$emit('change', 'p');
+    fields[2]!.vm.$emit('change', 'qc');
+    const toggle = wrapper
+      .findAllComponents(Switch)
+      .find((s) => s.attributes('aria-label') === '自动审批新物料');
+    expect(toggle?.props('checked')).toBe(false);
+    await toggle!.trigger('click');
+    wrapper.getComponent(Modal).vm.$emit('ok');
+    await flushPromises();
+    expect(api.changeDispatchConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ isAutoApprovalEnabled: true }),
+      3,
+    );
+    expect(prompt).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '是否匹配历史待派单？' }),
+    );
+    expect(document.body.textContent).not.toContain('确认派单（');
+  } finally {
+    prompt.mockRestore();
+    wrapper.unmount();
+  }
 });

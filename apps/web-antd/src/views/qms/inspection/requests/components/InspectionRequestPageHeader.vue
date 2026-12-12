@@ -3,6 +3,9 @@ import { IconifyIcon } from '@vben/icons';
 
 import { Button } from 'ant-design-vue';
 
+import AutoDispatchSettings from './AutoDispatchSettings.vue';
+
+defineProps<{ canConfigureDispatch: boolean }>();
 const emit = defineEmits<{
   openEntry: [];
   refresh: [];
@@ -20,7 +23,10 @@ const emit = defineEmits<{
       </div>
     </div>
     <div class="flex flex-wrap gap-2">
-      <slot></slot>
+      <AutoDispatchSettings
+        v-if="canConfigureDispatch"
+        @refreshed="emit('refresh')"
+      />
       <Button @click="emit('openEntry')">
         <template #icon>
           <IconifyIcon icon="lucide:qr-code" />
