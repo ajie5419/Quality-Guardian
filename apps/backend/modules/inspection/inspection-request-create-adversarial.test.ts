@@ -4,6 +4,10 @@ import { normalizeInspectionRequestWorkOrderNumbers } from '~/modules/inspection
 import { recordBusinessAuditLog } from '~/modules/system-log/audit-log';
 import prisma from '~/utils/prisma';
 
+vi.mock('./auto-dispatch.service', () => ({
+  tryAutoDispatch: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock('~/utils/prisma', () => ({
   default: {
     qms_inspection_requests: {

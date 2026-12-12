@@ -13,11 +13,17 @@ import { SupplierIdentityService } from '~/modules/supplier-identity';
 import { SystemService } from '~/modules/system';
 import prisma from '~/utils/prisma';
 
+import { tryAutoDispatch } from './auto-dispatch.service';
+
 const { resolveIssueResponsibilities } = vi.hoisted(() => ({
   resolveIssueResponsibilities: vi.fn(),
 }));
 const { resolveV2Responsibility } = vi.hoisted(() => ({
   resolveV2Responsibility: vi.fn(),
+}));
+
+vi.mock('./auto-dispatch.service', () => ({
+  tryAutoDispatch: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock('~/utils/prisma', () => ({
@@ -684,6 +690,7 @@ describe('inspectionRequestCreateService', () => {
         }),
       }),
     );
+    expect(tryAutoDispatch).not.toHaveBeenCalled();
     expect(
       WxSubscribeMessageService.sendPendingDispatchCreated,
     ).not.toHaveBeenCalled();
@@ -865,6 +872,36 @@ describe('inspectionRequestCreateService', () => {
     expect(publishInspectionRequestCreated).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'req-1' }),
     );
+  });
+
+  it('suppresses pending alerts and keeps internal dispatch data off the public receipt', async () => {
+    const { WxSubscribeMessageService } = await import('~/modules/user');
+    const { notifyTelegramNewRequest } = await import('~/utils/telegram-bot');
+    const { publishInspectionRequestCreated } = await import(
+      './inspection-request-events'
+    );
+    vi.mocked(tryAutoDispatch).mockResolvedValueOnce({
+      status: 'DISPATCHED',
+      inspectorId: 'qc',
+      dispatchHistory: [{ ruleId: 'internal' }],
+    } as never);
+    const receipt =
+      await InspectionRequestCreateService.applyCreateRequestPostCommitEffects({
+        body: {},
+        created: mockRequest as never,
+        event: {} as never,
+        isPublic: true,
+        payload: {} as never,
+        userinfo: null,
+      });
+    expect(receipt).not.toHaveProperty('dispatchHistory');
+    expect(publishInspectionRequestCreated).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'DISPATCHED' }),
+    );
+    expect(
+      WxSubscribeMessageService.sendPendingDispatchCreated,
+    ).not.toHaveBeenCalled();
+    expect(notifyTelegramNewRequest).not.toHaveBeenCalled();
   });
 
   it('should send pending dispatch notification after creation', async () => {

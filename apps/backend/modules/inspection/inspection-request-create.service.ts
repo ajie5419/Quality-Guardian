@@ -14,6 +14,7 @@ import prisma from '~/utils/prisma';
 import { resolveCanonicalProcessName } from '~/utils/process-resolver';
 import { notifyTelegramNewRequest } from '~/utils/telegram-bot';
 
+import { tryAutoDispatch } from './auto-dispatch.service';
 import {
   generateInspectionRequestNo,
   mapInspectionRequest,
@@ -203,6 +204,18 @@ export const InspectionRequestCreateService = {
     const mapped = mapInspectionRequest(created);
     if (!isPublic && userinfo) {
       await auditRequestCreate(event, userinfo, created);
+    }
+    const dispatched = payload.requestedPartName
+      ? null
+      : await tryAutoDispatch(created);
+    if (dispatched) {
+      if (!('skipped' in dispatched))
+        publishInspectionRequestCreated({
+          ...mapped,
+          status: dispatched.status,
+        });
+      // Public scans and idempotent replays keep the original submission receipt.
+      return mapped;
     }
     publishInspectionRequestCreated(mapped);
     if (!payload.requestedPartName) {

@@ -20,6 +20,7 @@ const emit = defineEmits<{
       </div>
     </div>
     <div class="flex flex-wrap gap-2">
+      <slot></slot>
       <Button @click="emit('openEntry')">
         <template #icon>
           <IconifyIcon icon="lucide:qr-code" />

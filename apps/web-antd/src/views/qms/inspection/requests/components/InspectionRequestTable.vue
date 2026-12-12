@@ -16,6 +16,7 @@ import {
 } from 'ant-design-vue';
 
 import { INCOMING_INSPECTION_PROCESS_NAME } from '../constants';
+import DispatchSourceTag from './DispatchSourceTag.vue';
 
 export interface InspectionRequestTableProps {
   canDelete: boolean;
@@ -177,6 +178,10 @@ function handleActionMenuClick(record: InspectionRequest, key: unknown) {
     <Table.Column title="执行" width="260">
       <template #default="{ record }">
         <div class="space-y-0.5 text-xs">
+          <DispatchSourceTag
+            :record="record"
+            @detail="emit('detail', record)"
+          />
           <div class="truncate">
             <span class="text-gray-500">检：</span>
             <span :class="props.missingValueClass(record.inspectorName)">
@@ -316,6 +321,10 @@ function handleActionMenuClick(record: InspectionRequest, key: unknown) {
           {{ props.waitDuration(record) }}
         </div>
         <div class="col-span-2 truncate">
+          <DispatchSourceTag
+            :record="record"
+            @detail="emit('detail', record)"
+          />
           <span class="text-gray-400">检验：</span>
           <span :class="props.missingValueClass(record.inspectorName)">
             {{ props.displayInspector(record) }}

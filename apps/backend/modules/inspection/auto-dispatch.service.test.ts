@@ -1,0 +1,323 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  changeAutoDispatch,
+  readAutoDispatchConfig,
+} from './auto-dispatch-config.service';
+import { matchDispatchRule } from './auto-dispatch-rules';
+import { tryAutoDispatch } from './auto-dispatch.service';
+
+const mocks = vi.hoisted(() => {
+  const db = {
+    qms_auto_dispatch_settings: {
+      findUnique: vi.fn(),
+      upsert: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    qms_auto_dispatch_rules: {
+      findMany: vi.fn(),
+      findFirst: vi.fn(),
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+    },
+    qms_inspection_requests: {
+      findFirst: vi.fn(),
+      updateMany: vi.fn(),
+      update: vi.fn(),
+    },
+    qms_task_dispatches: { create: vi.fn(), updateMany: vi.fn() },
+    users: { findFirst: vi.fn() },
+    $transaction: vi.fn(),
+  };
+  return {
+    db,
+    roles: vi.fn(),
+    permissions: vi.fn(),
+    scope: vi.fn(),
+    actor: vi.fn(),
+    inspectors: vi.fn(),
+    eligible: vi.fn(),
+    notify: vi.fn(),
+    audit: vi.fn(),
+  };
+});
+vi.mock('~/utils/prisma', () => ({ default: mocks.db }));
+vi.mock('~/utils/api-logger', () => ({ logApiError: vi.fn() }));
+vi.mock('~/utils/governed-write', () => ({
+  buildGovernedWriteFieldsForTable: () => ({}),
+}));
+vi.mock('~/modules/data-scope', () => ({
+  DataScopeService: { getScopeForModule: mocks.scope },
+  requireAnalyticsUser: (input: any) => input.user,
+}));
+vi.mock('~/modules/rbac', () => ({
+  RbacService: { getUserRoles: mocks.roles },
+}));
+vi.mock('~/modules/rbac/rbac.service', () => ({
+  RbacService: { getUserPermissionCodes: mocks.permissions },
+}));
+vi.mock('~/modules/system-log', () => ({
+  recordBusinessAuditLog: mocks.audit,
+}));
+vi.mock('~/modules/system-log/audit-log', () => ({
+  recordBusinessAuditLog: mocks.audit,
+}));
+vi.mock('~/modules/part-master', () => ({
+  PartMasterService: { assertActive: vi.fn() },
+}));
+vi.mock('~/modules/dictionary', () => ({
+  DictionaryService: {
+    listActiveTeams: async () => [{ id: 't', dictKey: 'Team A' }],
+  },
+}));
+vi.mock('~/modules/process-master', () => ({
+  ProcessMasterService: {
+    listActiveOptions: async () => [],
+    findActiveById: async () => ({ id: 'p', name: 'Weld' }),
+  },
+}));
+vi.mock('~/modules/user', () => ({
+  UserService: {
+    findActiveDispatchActor: mocks.actor,
+    listDispatchInspectors: mocks.inspectors,
+    findEligibleInspector: mocks.eligible,
+  },
+  WxSubscribeMessageService: { sendDispatchAssigned: mocks.notify },
+}));
+
+const admin = {
+  id: 'admin',
+  username: 'alice',
+  realName: 'Alice',
+  roles: ['admin'],
+};
+const request = {
+  id: 'req',
+  requestNo: 'IR1',
+  status: 'SUBMITTED',
+  priority: 2,
+  processId: 'p',
+  teamId: 't',
+  processName: 'Weld',
+  team: 'Team A',
+  partId: 'part',
+  updatedAt: new Date(),
+  workOrderNumber: 'WO1',
+} as any;
+const rule = {
+  id: 'r',
+  processId: 'p',
+  teamId: 't',
+  inspectorId: 'qc',
+  updatedBy: 'admin',
+  isEnabled: true,
+};
+const { db } = mocks;
+const rules = db.qms_auto_dispatch_rules;
+const settings = db.qms_auto_dispatch_settings;
+const requests = db.qms_inspection_requests;
+const command = (body: unknown) => changeAutoDispatch({} as any, admin, body);
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  db.$transaction.mockImplementation((arg) =>
+    typeof arg === 'function' ? arg(db) : Promise.all(arg),
+  );
+  mocks.roles.mockResolvedValue([{ name: 'admin', status: 1 }]);
+  mocks.permissions.mockResolvedValue(['QMS:Inspection:Requests:Dispatch']);
+  mocks.scope.mockResolvedValue({ scopeType: 'ALL', deptIds: [] });
+  mocks.actor.mockResolvedValue(admin);
+  db.users.findFirst.mockResolvedValue(admin);
+  mocks.inspectors.mockResolvedValue([{ id: 'qc', realName: 'Chen' }]);
+  mocks.eligible.mockResolvedValue({
+    id: 'qc',
+    realName: 'Chen',
+    wxOpenId: 'openid',
+  });
+  settings.findUnique.mockResolvedValue({ isEnabled: true, version: 1 });
+  settings.updateMany.mockResolvedValue({ count: 1 });
+  rules.findMany.mockResolvedValue([rule]);
+  rules.findUnique.mockResolvedValue(rule);
+  rules.create.mockResolvedValue(rule);
+  rules.update.mockResolvedValue(rule);
+  requests.findFirst.mockResolvedValue(request);
+  requests.updateMany.mockResolvedValue({ count: 1 });
+  requests.update.mockResolvedValue({
+    ...request,
+    status: 'DISPATCHED',
+    inspectorId: 'qc',
+  });
+  db.qms_task_dispatches.create.mockResolvedValue({ id: 'task' });
+});
+
+describe('automatic inspection assignment', () => {
+  it('matches canonical IDs in combination, team, process order regardless of rule order', () => {
+    const team = { ...rule, processId: null };
+    const process = { ...rule, teamId: null };
+    expect(matchDispatchRule([process, rule, team], request)).toBe(rule);
+    expect(
+      matchDispatchRule(
+        [process, team, { ...rule, isEnabled: false }],
+        request,
+      ),
+    ).toBe(team);
+    expect(
+      matchDispatchRule([process, team], { processId: 'p', teamId: null }),
+    ).toBe(process);
+    expect(
+      matchDispatchRule([rule, team, process], {
+        processId: null,
+        teamId: null,
+      }),
+    ).toBeUndefined();
+  });
+  it('defaults to off without a settings row', async () => {
+    settings.findUnique.mockResolvedValue(null);
+    expect(await readAutoDispatchConfig(admin)).toMatchObject({
+      isEnabled: false,
+      version: 0,
+    });
+    rules.findMany.mockClear();
+    expect(await tryAutoDispatch(request)).toBeNull();
+    expect(rules.findMany).not.toHaveBeenCalled();
+  });
+  it.each([
+    { status: 'DISPATCHED' },
+    { status: 'CLOSED' },
+    { partId: null },
+    { dispatchTaskId: 'task' },
+    { inspectorId: 'qc' },
+  ])('skips non-dispatchable requests %j', async (fields) => {
+    await tryAutoDispatch({ ...request, ...fields });
+    expect(settings.findUnique).not.toHaveBeenCalled();
+  });
+  it('uses the real transaction and notifies only the selected inspector', async () => {
+    expect(await tryAutoDispatch(request)).toMatchObject({
+      status: 'DISPATCHED',
+    });
+    expect(requests.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        id: 'req',
+        status: 'SUBMITTED',
+        inspectorId: null,
+        dispatchTaskId: null,
+        updatedAt: request.updatedAt,
+      }),
+      data: expect.objectContaining({
+        priority: 2,
+        inspectorId: 'qc',
+        dispatcherId: 'admin',
+        dispatchHistory: [
+          expect.objectContaining({
+            source: 'AUTO',
+            ruleId: 'r',
+            condition: 'Weld + Team A',
+          }),
+        ],
+      }),
+    });
+    expect(db.qms_task_dispatches.create).toHaveBeenCalledOnce();
+    expect(mocks.notify).toHaveBeenCalledWith(
+      expect.objectContaining({ openid: 'openid', dispatcher: '系统自动派单' }),
+    );
+  });
+  it('records a miss for manual handling', async () => {
+    rules.findMany.mockResolvedValue([]);
+    expect(await tryAutoDispatch(request)).toBeNull();
+    expect(requests.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          dispatchHistory: [expect.objectContaining({ source: 'UNMATCHED' })],
+        },
+      }),
+    );
+  });
+  it.each([
+    'inactive',
+    'scope',
+    'role',
+    'permission',
+    'changed',
+    'material',
+    'failure',
+  ])('falls back without assigning on %s', async (mode) => {
+    if (mode === 'inactive') mocks.inspectors.mockResolvedValue([]);
+    if (mode === 'scope') mocks.scope.mockResolvedValue({ scopeType: 'DEPT' });
+    if (mode === 'role') mocks.roles.mockResolvedValue([]);
+    if (mode === 'permission') mocks.permissions.mockResolvedValue([]);
+    if (mode === 'changed')
+      settings.findUnique.mockResolvedValueOnce({
+        isEnabled: true,
+        version: 0,
+      });
+    if (mode === 'material')
+      requests.findFirst.mockResolvedValue({
+        ...request,
+        materialRequest: { status: 'PENDING' },
+      });
+    if (mode === 'failure')
+      settings.findUnique.mockRejectedValue(new Error('offline'));
+    expect(await tryAutoDispatch(request)).toBeNull();
+    expect(requests.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          dispatchHistory: [expect.objectContaining({ source: 'FALLBACK' })],
+        },
+      }),
+    );
+    expect(db.qms_task_dispatches.create).not.toHaveBeenCalled();
+    expect(mocks.notify).not.toHaveBeenCalled();
+  });
+  it('does not overwrite a simultaneous manual dispatch', async () => {
+    requests.updateMany.mockResolvedValue({ count: 0 });
+    expect(await tryAutoDispatch(request)).toEqual({ skipped: true });
+    expect(mocks.notify).not.toHaveBeenCalled();
+    expect(db.qms_task_dispatches.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('dispatch settings', () => {
+  const save = { ...rule, action: 'save', version: 1 };
+  it('previews with the switch off and performs no writes', async () => {
+    settings.findUnique.mockResolvedValue({ isEnabled: false });
+    expect(
+      await command({ action: 'preview', processId: 'p', teamId: 't' }),
+    ).toEqual({ message: '命中「Weld + Team A」，将派给 Chen' });
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(mocks.notify).not.toHaveBeenCalled();
+  });
+  it('rejects stale changes, duplicate conditions and empty conditions', async () => {
+    settings.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(command(save)).rejects.toThrow('配置已变更');
+    rules.findFirst.mockResolvedValueOnce(rule);
+    await expect(command(save)).rejects.toThrow('相同条件');
+    await expect(
+      command({ ...save, teamId: null, processId: null }),
+    ).rejects.toThrow('至少选择');
+    expect(rules.update).not.toHaveBeenCalled();
+  });
+  it('supports creation, updates, disabling invalid rules, deletion and switching', async () => {
+    await command({ ...save, id: undefined });
+    expect(rules.create).toHaveBeenCalledOnce();
+    await command(save);
+    mocks.inspectors.mockResolvedValue([]);
+    await command({ ...save, isEnabled: false });
+    expect(rules.update).toHaveBeenCalledTimes(2);
+    await command({ action: 'delete', id: 'r', version: 1 });
+    expect(rules.delete).toHaveBeenCalledOnce();
+    await command({ action: 'switch', isEnabled: true, version: 1 });
+    expect(settings.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ isEnabled: true }),
+      }),
+    );
+    expect(mocks.audit).toHaveBeenCalledTimes(5);
+  });
+  it('denies non-admins even with dispatch permission', async () => {
+    mocks.roles.mockResolvedValue([{ name: 'QC', status: 1 }]);
+    await expect(command(save)).rejects.toThrow('管理员');
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+});

@@ -4,11 +4,16 @@ import { RbacService } from '~/modules/rbac';
 import { recordBusinessAuditLog } from '~/modules/system-log';
 import prisma from '~/utils/prisma';
 
+import { tryAutoDispatch } from './auto-dispatch.service';
 import {
   INSPECTION_MATERIAL_PERMISSION_CODES,
   InspectionMaterialRequestService,
 } from './inspection-material-request.service';
 import { publishInspectionRequestCreated } from './inspection-request-events';
+
+vi.mock('./auto-dispatch.service', () => ({
+  tryAutoDispatch: vi.fn().mockResolvedValue(null),
+}));
 
 vi.mock('~/utils/prisma', () => ({
   default: {
@@ -184,6 +189,9 @@ describe('inspection material request service', () => {
           status: 'APPROVED',
         }),
       }),
+    );
+    expect(tryAutoDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ partId: 'part-1' }),
     );
     expect(publishInspectionRequestCreated).toHaveBeenCalled();
     expect(result.partId).toBe('part-1');

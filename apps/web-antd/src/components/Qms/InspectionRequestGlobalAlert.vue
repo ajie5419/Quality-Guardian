@@ -92,6 +92,7 @@ function enqueueRequest(record: InspectionRequest) {
   window.dispatchEvent(
     new CustomEvent('qms:inspection-request-created', { detail: record }),
   );
+  if (record.status !== 'SUBMITTED' || record.dispatchBlockedReason) return;
   const acknowledged = readAcknowledgedIds();
   if (acknowledged.has(record.id)) return;
   if (pendingRequests.value.some((item) => item.id === record.id)) return;

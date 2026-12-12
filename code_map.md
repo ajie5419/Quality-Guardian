@@ -14,7 +14,7 @@
 - **dictionary/** — 系统字典数据维护（枚举值、下拉选项）
 - **file-storage/** — QMS 文件中心：文档上传、存储与分类
 - **idempotency/** — 请求级幂等：Idempotency-Key 校验、稳定 fingerprint、MySQL 同事务 claim/replay / logical reclaim（IDEMPOTENCY-KEY-001 PHASE-1 Pilot + PHASE-2 五入口迁移，`withRequestIdempotency` + `IDEMPOTENCY_PROTECTED_CREATE_OPERATIONS` Guard）
-- **inspection/** — 检验域核心：检验记录、不合格品、报检任务、模板、归档同步
+- **inspection/** — 检验域核心：检验记录、不合格品、报检任务、自动派单规则与派单记录、模板、归档同步
 - **knowledge/** — 质量知识库：文档分类与知识条目
 - **master-data-governance/** — 主数据治理：受控主数据清单、处置闭环与统计门禁
 - **metric-governance/** — 业务指标定义治理：Metric Code、版本、生命周期、Owner、审计与 Definition bootstrap；不计算指标值

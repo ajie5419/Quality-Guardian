@@ -264,6 +264,7 @@ export function useInspectionRequestPresentation(
   }
 
   function displayDispatcher(record: InspectionRequest) {
+    if (record.dispatchHistory?.at(-1)?.source === 'AUTO') return '系统';
     if (record.dispatcherName) return record.dispatcherName;
     if (isSelfDispatched(record)) return '自派单';
     if (isDirectClosed(record)) return '未派单';

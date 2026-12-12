@@ -99,6 +99,17 @@ export interface InspectionRequest {
   dispatchedAt?: null | string;
   dispatcherId?: null | string;
   dispatcherName?: null | string;
+  dispatchHistory?: Array<{
+    actor?: string;
+    at: string;
+    condition?: string;
+    inspector?: string;
+    process?: string;
+    reason?: string;
+    ruleId?: string;
+    source: 'AUTO' | 'FALLBACK' | 'MANUAL' | 'REASSIGN' | 'UNMATCHED';
+    team?: string;
+  }> | null;
   dispatchRemark?: null | string;
   dispatchTaskId?: null | string;
   /** Original failed quantity retained by the linked NC after a PASS reinspection. */

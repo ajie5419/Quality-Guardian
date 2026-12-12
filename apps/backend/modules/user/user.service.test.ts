@@ -355,7 +355,7 @@ describe('userService', () => {
       await UserService.findEligibleInspector('inspector');
 
       expect(prisma.users.findFirst).toHaveBeenCalledWith({
-        select: { id: true, wxOpenId: true },
+        select: { id: true, wxOpenId: true, realName: true, username: true },
         where: {
           AND: [
             {

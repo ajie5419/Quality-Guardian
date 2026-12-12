@@ -65,6 +65,13 @@ export const InspectionRequestDispatchService = {
     body: RequestBody,
     userinfo: UserSession,
     dataScope?: ResolvedDataScope,
+    automatic?: {
+      condition: string;
+      processId: null | string;
+      ruleId: string;
+      teamId: null | string;
+      version: number;
+    },
   ) {
     await this.ensureDispatchPermission(userinfo);
 
@@ -143,19 +150,69 @@ export const InspectionRequestDispatchService = {
     await PartMasterService.assertActive(request.partId);
     if (!inspector) throw new BusinessError('BAD_REQUEST', '检验员不存在', 400);
 
+    // Automatic intent is an internal argument, never derived from the request body.
+    if (
+      automatic &&
+      (!dataScope ||
+        dispatcherId !== userinfo.id ||
+        inspector.id !== inspectorId ||
+        request.status !== 'SUBMITTED' ||
+        request.inspectorId ||
+        request.dispatchTaskId ||
+        request.processId !== automatic.processId ||
+        request.teamId !== automatic.teamId)
+    )
+      throw new BusinessError('CONFLICT', '任务已变化', 409);
+
     const priority = parseInspectionRequestPriority(body.priority);
     const dispatchRemark =
       normalizeInspectionRequestText(body.dispatchRemark) || null;
     const isReassign = request.status === INSPECTION_REQUEST_STATUS.DISPATCHED;
+    const dispatchedAt = new Date();
+    const history = Array.isArray(request.dispatchHistory)
+      ? request.dispatchHistory
+      : [];
+    const manualSource = isReassign ? 'REASSIGN' : 'MANUAL';
+    const entry = {
+      at: dispatchedAt.toISOString(),
+      source: automatic ? 'AUTO' : manualSource,
+      actor: userinfo.realName || userinfo.username || dispatcherId,
+      inspector: inspector.realName || inspector.username || inspector.id,
+      inspectorId: inspector.id,
+      ...(automatic
+        ? {
+            ruleId: automatic.ruleId,
+            condition: automatic.condition,
+            process: request.processName,
+            team: request.team || '',
+            processId: request.processId,
+            teamId: request.teamId,
+          }
+        : {}),
+    };
     const updated = await prisma.$transaction(async (tx) => {
+      if (automatic) {
+        const settings = await tx.qms_auto_dispatch_settings.findUnique({
+          where: { id: 'inspection' },
+        });
+        if (!settings?.isEnabled || settings.version !== automatic.version)
+          throw new BusinessError('CONFLICT', '自动派单配置已变更', 409);
+      }
       const result = await tx.qms_inspection_requests.updateMany({
         where: {
           ...requestWhere,
-          status: { in: DISPATCHABLE_STATUSES },
+          ...(automatic
+            ? {
+                status: INSPECTION_REQUEST_STATUS.SUBMITTED,
+                inspectorId: null,
+                dispatchTaskId: null,
+              }
+            : { status: { in: DISPATCHABLE_STATUSES } }),
           updatedAt: request.updatedAt,
         },
         data: {
-          dispatchedAt: new Date(),
+          dispatchedAt,
+          dispatchHistory: [...history, entry],
           dispatcherId,
           dispatchRemark,
           inspectorId: inspector.id,
@@ -198,11 +255,12 @@ export const InspectionRequestDispatchService = {
       });
     });
 
+    const manualTemplate = isReassign
+      ? '改派报检任务: {{requestNo}}'
+      : '派发报检任务: {{requestNo}}';
     await recordBusinessAuditLog(event, {
       action: 'UPDATE',
-      detailsTemplate: isReassign
-        ? '改派报检任务: {{requestNo}}'
-        : '派发报检任务: {{requestNo}}',
+      detailsTemplate: automatic ? '自动派单: {{requestNo}}' : manualTemplate,
       detailsVariables: { requestNo: updated.requestNo },
       targetId: String(updated.id),
       targetType: 'inspection_request',
@@ -210,8 +268,11 @@ export const InspectionRequestDispatchService = {
     });
     const mapped = mapInspectionRequest(updated);
     void WxSubscribeMessageService.sendDispatchAssigned({
-      dispatcher:
-        updated.dispatcher?.realName || updated.dispatcher?.username || '系统',
+      dispatcher: automatic
+        ? '系统自动派单'
+        : updated.dispatcher?.realName ||
+          updated.dispatcher?.username ||
+          '系统',
       openid: inspector.wxOpenId,
       partName: mapped.partName,
       projectName: request.work_order?.projectName || mapped.workOrderNumber,

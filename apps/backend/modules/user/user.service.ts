@@ -352,6 +352,21 @@ export const UserService = {
     };
   },
 
+  async findActiveDispatchActor(id: string) {
+    return prisma.users.findFirst({
+      where: { id, isDeleted: false, status: 'ACTIVE' },
+      select: { id: true, username: true, realName: true },
+    });
+  },
+
+  async listDispatchInspectors(id?: string) {
+    return prisma.users.findMany({
+      where: { ...buildEligibleInspectorWhere(), id },
+      select: { id: true, realName: true, username: true },
+      orderBy: { username: 'asc' },
+    });
+  },
+
   async findInspectors() {
     return prisma.users.findMany({
       where: buildEligibleInspectorWhere(),
@@ -363,7 +378,7 @@ export const UserService = {
 
   async findEligibleInspector(identifier: string) {
     return prisma.users.findFirst({
-      select: { id: true, wxOpenId: true },
+      select: { id: true, wxOpenId: true, realName: true, username: true },
       where: {
         AND: [
           buildEligibleInspectorWhere(),

@@ -8,7 +8,9 @@ import { randomUUID } from 'node:crypto';
 import { createModuleLogger } from '~/utils/logger';
 import { redis } from '~/utils/redis';
 
-type InspectionRequestEventPayload = ReturnType<typeof mapInspectionRequest>;
+type InspectionRequestEventPayload = ReturnType<typeof mapInspectionRequest> & {
+  status?: string;
+};
 
 type InspectionRequestEvent = {
   request: InspectionRequestEventPayload;
