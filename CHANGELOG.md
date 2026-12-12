@@ -2,6 +2,14 @@
 
 - 新增「系统管理 → 业务功能开关 → 履约系统接管工单」，默认关闭。保留既有接管状态，切换需要管理员确认并写入审计日志。
 
+## [0.32.0](https://github.com/ajie5419/Quality-Guardian/compare/qgs-v0.31.0...qgs-v0.32.0) (2026-12-12)
+
+
+### Features
+
+* manage fulfillment work order ownership in system settings ([a72111c](https://github.com/ajie5419/Quality-Guardian/commit/a72111c28774a3a9f21fb7c822fdb8d0c2c403c0))
+* manage fulfillment work order ownership in system settings ([b321a33](https://github.com/ajie5419/Quality-Guardian/commit/b321a33ce80fcc27b1a5982e947c4a33221526b3))
+
 ### 2026-12-12 报检任务支持按工序和班组自动派单
 
 - 默认关闭。管理员可维护固定检验员、测试匹配、启停规则。匹配优先级为工序与班组组合、班组、工序。
