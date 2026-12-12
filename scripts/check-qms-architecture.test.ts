@@ -2094,6 +2094,8 @@ export async function loadInspectionRequestStatsData() {
     const rootDir = createFixture({
       'apps/backend/api/files/bad.get.ts': `
 import { defineEventHandler } from 'h3';
+import { authorizeFileCenterRead } from '~/modules/file-storage/file-read-access';
+// await authorizeFileCenterRead(event);
 export default defineEventHandler(() => ({ ok: true }));
 `,
       'apps/backend/api/files/good.get.ts': `

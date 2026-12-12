@@ -475,7 +475,7 @@ check_b_auth3() {
       apps/backend/api/files/*.get.ts) ;;
       *) continue ;;
     esac
-    if ! grep -qE 'authorizeFileCenterRead|requireSystemAdmin' "$file"; then
+    if ! grep -qE '^[[:space:]]*(const[[:space:]]+[[:alnum:]_$]+[[:space:]]*=[[:space:]]*)?await[[:space:]]+(authorizeFileCenterRead|requireSystemAdmin)[[:space:]]*\(' "$file"; then
       report_violation "B-AUTH3" "$repo_path:1" "File-center read endpoint must call authorizeFileCenterRead or requireSystemAdmin."
     fi
   done
