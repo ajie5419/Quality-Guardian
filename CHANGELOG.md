@@ -3,6 +3,51 @@
 - 默认关闭。管理员可维护固定检验员、测试匹配、启停规则。匹配优先级为工序与班组组合、班组、工序。
 - 普通报检和物料审批通过后尝试派单，未命中或规则失效时转人工。保留微信通知、人工改派与派单记录。升级需依次应用 Prisma 迁移 `20261212000100_inspection_auto_dispatch` 和 `20261212000200_auto_dispatch_responsibility`。
 
+## [0.31.0](https://github.com/ajie5419/Quality-Guardian/compare/qgs-v0.30.1...qgs-v0.31.0) (2026-12-12)
+
+
+### Features
+
+* **@qgs/backend:** let the fulfillment system maintain work orders ([59e89ab](https://github.com/ajie5419/Quality-Guardian/commit/59e89ab9e6b8ed2d3512ad7b34afcb1125cd51b0))
+* **@qgs/backend:** 履约系统维护工单并写入 QMS 工单库 ([24c1c92](https://github.com/ajie5419/Quality-Guardian/commit/24c1c925456bffeabe4d059a2c9440500cdad6f4))
+* add automatic inspection dispatch by process and team ([28f776c](https://github.com/ajie5419/Quality-Guardian/commit/28f776c912e2588df538718fdc60790222943b80))
+* add rule-based inspection dispatch by process and team ([32f8abd](https://github.com/ajie5419/Quality-Guardian/commit/32f8abd22be4fcc399d09bcc6d3e54ad3dd1074c))
+* include contract effective date in fulfillment work order sync ([1542436](https://github.com/ajie5419/Quality-Guardian/commit/154243631f484678b81564022e18de95ee44a220))
+* include contract effective date in work order sync ([e379af6](https://github.com/ajie5419/Quality-Guardian/commit/e379af60beeec701a60f5e3afb7f32caab4b2bf4))
+* keep QMS work order writes enabled until fulfillment opts in ([8b91d91](https://github.com/ajie5419/Quality-Guardian/commit/8b91d919af5881a6c5cecd72dc6ad2e79987c41e))
+* keep work orders editable in QMS until fulfillment is enabled ([517de34](https://github.com/ajie5419/Quality-Guardian/commit/517de3413d70ad9706f628d91af9a4100c00baee))
+
+
+### Bug Fixes
+
+* **@qgs/backend:** clear division id when fulfillment unsets division ([f41ea11](https://github.com/ajie5419/Quality-Guardian/commit/f41ea1126055bfda9345ceed298cad5a367c92e4))
+* align automatic dispatch with V2 identities and lock settings ([1bda373](https://github.com/ajie5419/Quality-Guardian/commit/1bda373445cb8836fb3ed0af111fa263a050346b))
+* **ci:** invoke vitest directly so --shard actually applies ([eef5b1d](https://github.com/ajie5419/Quality-Guardian/commit/eef5b1dbc4ce9a6780c62c1a94cdea55f6aeb580))
+* **ci:** keep typecheck results local and guard Vitest sharding ([353520c](https://github.com/ajie5419/Quality-Guardian/commit/353520c09b05555b20ac45a16158971c318154d7))
+* **ci:** scan Prisma migrations without requiring ripgrep ([432d333](https://github.com/ajie5419/Quality-Guardian/commit/432d3339a0fbd626b883b8dd1da187902d82bae2))
+* enforce shared file center read permission across all read endpoints ([f400de6](https://github.com/ajie5419/Quality-Guardian/commit/f400de61d203937324f411685948fc4cd98b586a))
+* enforce work order scope and version checks on import ([cab2177](https://github.com/ajie5419/Quality-Guardian/commit/cab217752abc102f3a6d22e47b417d5e77f78c9e))
+* reject unverifiable migrations and check gate integrity against the base branch ([3db434c](https://github.com/ajie5419/Quality-Guardian/commit/3db434cbec1b8a1d77562ab5be3cd5daf7fcacf9))
+* replay changed-only architecture rules against the requested base ([cb61ca8](https://github.com/ajie5419/Quality-Guardian/commit/cb61ca80d25a14d559b6409ed5f4334c05e7cb07))
+* require file center list permission on all seven read endpoints ([94a87f1](https://github.com/ajie5419/Quality-Guardian/commit/94a87f14410ff127d4c1303037b44bf83c272c2c))
+* restore menu compatibility and correct work order and inspection bindings ([6df123d](https://github.com/ajie5419/Quality-Guardian/commit/6df123daf3f9d86f3337ef2d15a617db8b747871))
+* **web:** restore work order grid identity, inspection form binding and legacy menu routing ([fdc149a](https://github.com/ajie5419/Quality-Guardian/commit/fdc149a506867941c8140bc3e4a851d132c3662f))
+* 保留登录失败重试的原始回跳目标 ([f4e6487](https://github.com/ajie5419/Quality-Guardian/commit/f4e6487257a4e2af4224317806342877de3a96fc))
+* 收紧 Telegram webhook 鉴权与输入边界 ([77f6044](https://github.com/ajie5419/Quality-Guardian/commit/77f60442cdc36d62247565a19c46df40cf091b0a))
+* 收紧 Telegram webhook 鉴权与输入边界 ([ad34213](https://github.com/ajie5419/Quality-Guardian/commit/ad3421331bbd7559655ddf14cf4cd85a73435949))
+* 统一不可用账号的密码校验工作量 ([bdea23c](https://github.com/ajie5419/Quality-Guardian/commit/bdea23ce8d6bcd60d8ce20516050c96e247da001))
+* 阻止软删除账号登录和刷新令牌 ([72e21ba](https://github.com/ajie5419/Quality-Guardian/commit/72e21bac685065a1695c8f8b4b346b9699bbb0cb))
+* 阻止软删除账号登录和刷新令牌 ([00689bb](https://github.com/ajie5419/Quality-Guardian/commit/00689bb765362de1f33c7caaae1c77b5f4f49375))
+* 阻止错误响应泄漏内部异常信息 ([65d60c7](https://github.com/ajie5419/Quality-Guardian/commit/65d60c7d4c8c5d7684e9a20bd07ce0300a9ffa49))
+* 阻止错误响应泄漏内部异常信息 ([c116761](https://github.com/ajie5419/Quality-Guardian/commit/c116761f19b259127c2190eea58074754b3fe96d))
+
+
+### Performance Improvements
+
+* **ci:** persist lint caches, shard unit tests and skip redundant docs checks ([9afcc2c](https://github.com/ajie5419/Quality-Guardian/commit/9afcc2c516a513c412b45c1b06c18b2e68f068af))
+* **ci:** persist lint/turbo caches, shard unit tests, gate docs-only PRs ([b18ed6d](https://github.com/ajie5419/Quality-Guardian/commit/b18ed6d609b70bde6c66fc424e8e1bfa7ab92c57))
+* **ci:** use content cache strategy for eslint/prettier ([6774dac](https://github.com/ajie5419/Quality-Guardian/commit/6774dac33a01374b0d8c22dfde0914e4bba478a1))
+
 ### 2026-12-12 工单维护默认保留在 QMS
 
 - 履约工单写入默认关闭。仅在履约上线并准备好接管后，将后端 `QMS_FULFILLMENT_WORK_ORDER_WRITE_ENABLED` 设为 `true`。两套写入口互斥，工单要求和只读同步保持不变。

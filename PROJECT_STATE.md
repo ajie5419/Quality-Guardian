@@ -10,7 +10,7 @@
 
 - 最后同步时间: 2026-12-12 11:51
 <!-- x-release-please-start-version -->
-- 版本: 0.30.1
+- 版本: 0.31.0
 <!-- x-release-please-end -->
 - 后端模块数: 38
 - 模块 TS 文件数: 833
