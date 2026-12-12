@@ -43,6 +43,7 @@ function workOrder(
     deliveryDate: new Date('2026-12-01T00:00:00.000Z'),
     division: 'D',
     divisionId: 'dept-d',
+    effectiveTime: new Date('2026-09-01T00:00:00.000Z'),
     isDeleted,
     projectName: 'P',
     quantity: 2,
@@ -69,8 +70,17 @@ describe('fulfillmentSyncService cursor paging', () => {
     expect(page.nextCursor).toBeNull();
     expect(page.items[0]).toMatchObject({
       deliveryDate: '2026-12-01T00:00:00.000Z',
+      effectiveTime: '2026-09-01T00:00:00.000Z',
       updatedAt: '2026-10-01T08:00:00.123Z',
     });
+  });
+
+  it('preserves a missing contract date as null', async () => {
+    db.work_orders.findMany.mockResolvedValue([
+      { ...workOrder('WO-1', T1), effectiveTime: null },
+    ]);
+    const page = await FulfillmentSyncService.list('work-orders', query());
+    expect(page.items[0]).toMatchObject({ effectiveTime: null });
   });
 
   it('adds canonical customer/division ids and the version to work-order rows', async () => {
@@ -80,12 +90,14 @@ describe('fulfillmentSyncService cursor paging', () => {
       customerNameId: true,
       division: true,
       divisionId: true,
+      effectiveTime: true,
       version: true,
     });
     expect(page.items[0]).toEqual({
       customerName: 'C',
       customerNameId: 'dict-c',
       deliveryDate: '2026-12-01T00:00:00.000Z',
+      effectiveTime: '2026-09-01T00:00:00.000Z',
       division: 'D',
       divisionId: 'dept-d',
       isDeleted: false,

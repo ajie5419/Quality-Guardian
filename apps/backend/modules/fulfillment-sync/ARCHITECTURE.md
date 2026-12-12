@@ -42,7 +42,7 @@
 
 ## 资源语义要点
 
-- **work-orders**：每行 `workOrderNumber, customerName, customerNameId, projectName, division, divisionId, quantity, deliveryDate, status, version, isDeleted, updatedAt`（`customerNameId`、`division`、`divisionId`、`version` 于 2026-10-27 只加字段新增），与工单写接口返回的工单对象同形（`toFulfillmentWorkOrder`）。
+- **work-orders**：每行 `workOrderNumber, customerName, customerNameId, projectName, division, divisionId, quantity, deliveryDate, effectiveTime, status, version, isDeleted, updatedAt`（`customerNameId`、`division`、`divisionId`、`version` 于 2026-10-27 只加字段新增），除同步专用的合同生效日期外，复用工单写接口的字段映射（`toFulfillmentWorkOrder`）。
 
 - **users**：只输出 `id, username, realName, departmentId, isActive, isDeleted, updatedAt`；`departmentId` 来自 `users.department`，存的是 `departments.id` 而非名称；`isActive = status === ACTIVE`。查询 select 本身不取手机号、邮箱、企业微信 ID、微信 openid、密码。
 - **每个接口只读一张表**：游标顺序完全由 MySQL 的 `ORDER BY updatedAt, key` 决定，JS 端不对 key 做任何比较或排序。`id` 列为 `utf8mb4_unicode_ci`（大小写不敏感），与 JS 字符串比较顺序不同（如大写 `SUP-…` 与小写 cuid），跨表在内存中归并会让 `afterId` 跳过另一表的同刻行，因此 TEAM 不再并入供应商流。
@@ -65,3 +65,7 @@
 - 关联表 `qms_inspection_request_work_orders` 没有 `updatedAt`。当前代码只在创建报检时与主表同一次嵌套写入，主表 `updatedAt` 同步产生；仓库内没有单独增删关联行的写路径。若今后新增"修改报检关联工单"的写路径，必须在同一事务内更新主表（触发 Prisma `@updatedAt`），否则履约收不到变化。工单号作为主键若在库内被直接改名，外键 `ON UPDATE CASCADE` 会改写报检与关联表而不刷新 `updatedAt`，应用内无此入口。
 - 以 `updatedAt` 为游标的通用风险：长事务提交时 `updatedAt` 早于已被读取的游标时，该行会被跳过。履约可定期以较早的 `since` 做对账重扫。
 - 本模块无限流；调用方为受控的单一客户端，容量由入口代理控制。
+
+## 合同生效日期
+
+工单同步返回 `effectiveTime`（ISO 日期或 null），来源为工单合同生效日期。已有游标不会自动重放历史工单；消费端首次接入需重置工单同步游标并重拉。

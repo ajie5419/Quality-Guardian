@@ -174,7 +174,7 @@ export const WorkOrderService = {
         workOrderNumber: { gt: afterKey },
       })),
       orderBy: [{ updatedAt: 'asc' }, { workOrderNumber: 'asc' }],
-      select: FULFILLMENT_WORK_ORDER_SELECT,
+      select: { ...FULFILLMENT_WORK_ORDER_SELECT, effectiveTime: true },
       take,
     });
   },
