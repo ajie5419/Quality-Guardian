@@ -164,6 +164,51 @@ export const PartMasterService = {
     return parts.length === 1 ? parts[0] : null;
   },
 
+  /** Never restore a retired identity or choose among ambiguous candidates. */
+  async inspectAutomaticName(name: string, db: PartMasterClient = prisma) {
+    if (
+      !name ||
+      name !== name.trim() ||
+      name.length > 191 ||
+      /[\p{Cc}\p{Cf}]/u.test(name) ||
+      !/[\p{L}\p{N}]/u.test(name)
+    ) {
+      throw new BusinessError('BAD_REQUEST', '物料名称不规范，需人工审核', 400);
+    }
+    const matches = await db.master_parts.findMany({
+      where: { name },
+      take: 2,
+      select: { id: true, name: true, isDeleted: true, status: true },
+    });
+    const part = matches[0];
+    if (
+      matches.length > 1 ||
+      (part && (part.name !== name || part.isDeleted || part.status !== 1))
+    ) {
+      throw new BusinessError(
+        'CONFLICT',
+        '物料重名、已停用或已删除，需人工审核',
+        409,
+      );
+    }
+    return part;
+  },
+
+  async resolveAutomaticName(
+    name: string,
+    ruleId: string,
+    tx: Prisma.TransactionClient,
+  ) {
+    const existing = await this.inspectAutomaticName(name, tx);
+    if (existing) return { part: existing, mode: 'LINK_EXISTING' as const };
+    // The unique name constraint arbitrates concurrent creation. A conflict rolls back the entire dispatch.
+    const part = await tx.master_parts.create({
+      data: { name, autoDispatchRuleId: ruleId },
+      select: { id: true, name: true },
+    });
+    return { part, mode: 'CREATE' as const };
+  },
+
   async resolveOrCreateActive(
     input: { name: string; partId?: null | string },
     db: PartMasterClient = prisma,
@@ -201,7 +246,7 @@ export const PartMasterService = {
         orderBy: [{ sort: 'asc' }, { name: 'asc' }],
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
-        select: partSelect,
+        select: { ...partSelect, autoDispatchRuleId: true },
       }),
       prisma.master_parts.count({ where }),
     ]);

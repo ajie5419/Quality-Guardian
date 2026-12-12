@@ -16,6 +16,7 @@ export const autoDispatchCommand = z.discriminatedUnion('action', [
   condition.extend({ action: z.literal('preview') }),
   condition.extend({
     action: z.literal('save'),
+    isAutoApprovalEnabled: z.boolean().default(false),
     isEnabled: z.boolean(),
     id: id.optional(),
     inspectorId: id,

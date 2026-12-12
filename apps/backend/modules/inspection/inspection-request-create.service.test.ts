@@ -690,7 +690,7 @@ describe('inspectionRequestCreateService', () => {
         }),
       }),
     );
-    expect(tryAutoDispatch).not.toHaveBeenCalled();
+    expect(tryAutoDispatch).toHaveBeenCalledOnce();
     expect(
       WxSubscribeMessageService.sendPendingDispatchCreated,
     ).not.toHaveBeenCalled();

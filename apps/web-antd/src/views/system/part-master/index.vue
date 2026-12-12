@@ -63,6 +63,7 @@ const draft = reactive({
 
 const columns = [
   { dataIndex: 'name', key: 'name', title: '物料名称' },
+  { key: 'source', title: '建档来源', width: 135 },
   { dataIndex: 'sort', key: 'sort', title: '排序', width: 120 },
   { key: 'status', title: '启用状态', width: 110 },
   { key: 'actions', title: '操作', width: 160 },
@@ -238,7 +239,10 @@ onMounted(load);
       @change="handleTableChange"
     >
       <template #bodyCell="{ column, record }">
-        <template v-if="column.key === 'status'">
+        <template v-if="column.key === 'source'">{{
+          record.autoDispatchRuleId ? '自动派单建档' : '—'
+        }}</template>
+        <template v-else-if="column.key === 'status'">
           <Switch
             v-if="canEdit"
             :checked="record.status === 1"

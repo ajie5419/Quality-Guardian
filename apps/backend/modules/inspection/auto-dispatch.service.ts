@@ -1,5 +1,7 @@
 import type { qms_inspection_requests as RequestRow } from '@prisma/client';
 
+import type { PendingMaterial } from './auto-material.service';
+
 import { logApiError } from '~/utils/api-logger';
 import prisma from '~/utils/prisma';
 
@@ -12,15 +14,25 @@ import {
   dispatchResponsibilityKey,
   matchDispatchRule,
 } from './auto-dispatch-rules';
+import { requireMaterialApproval } from './auto-material.service';
 import { InspectionRequestDispatchService } from './inspection-request-dispatch.service';
 
-/** Only called for freshly committed submissions or approvals, never from a client command. */
-export async function tryAutoDispatch(request: RequestRow) {
+/** The caller supplies a persisted request, never client-provided matching fields. */
+export async function tryAutoDispatch(
+  request: RequestRow & { materialRequest?: null | PendingMaterial },
+  batch?: { notify: boolean; ruleId: string; version: number },
+) {
+  const pendingName =
+    !request.partId &&
+    request.category === 'INCOMING' &&
+    request.materialRequest?.status === 'PENDING'
+      ? request.materialRequest.requestedName
+      : undefined;
   if (
     request.status !== 'SUBMITTED' ||
     request.inspectorId ||
     request.dispatchTaskId ||
-    !request.partId
+    (!request.partId && !pendingName)
   )
     return null;
   const { processId, id } = request;
@@ -32,7 +44,8 @@ export async function tryAutoDispatch(request: RequestRow) {
     const settings = await prisma.qms_auto_dispatch_settings.findUnique({
       where: { id: SETTINGS_ID },
     });
-    if (!settings?.isEnabled) return null;
+    if (!settings?.isEnabled || (batch && batch.version !== settings.version))
+      return null;
     const candidates = await prisma.qms_auto_dispatch_rules.findMany({
       where: {
         isEnabled: true,
@@ -53,6 +66,11 @@ export async function tryAutoDispatch(request: RequestRow) {
       responsibilityKey,
     });
     if (rule) {
+      if (batch && batch.ruleId !== rule.id) return null;
+      if (pendingName) {
+        if (!rule.isAutoApprovalEnabled) return null;
+        await requireMaterialApproval(rule.updatedBy);
+      }
       ruleId = rule.id;
       reason = '规则管理员已停用或权限不足';
       const { actor, scope } = await dispatchActor(rule.updatedBy);
@@ -68,6 +86,9 @@ export async function tryAutoDispatch(request: RequestRow) {
         {
           ruleId,
           condition: target.condition,
+          pendingName,
+          expectedUpdatedAt: request.updatedAt,
+          notify: batch?.notify ?? true,
           version: settings.version,
           processId,
           responsibilityKey,
@@ -80,6 +101,8 @@ export async function tryAutoDispatch(request: RequestRow) {
     if (!ruleId) reason = '自动派单暂不可用';
   }
 
+  // A previewed batch or pending application must never replace previous history on failure.
+  if (batch || pendingName) return null;
   // A concurrent human dispatch wins. Never overwrite its history or send a pending alert.
   try {
     const entry = {

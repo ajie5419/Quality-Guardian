@@ -252,3 +252,33 @@ describe('part master service', () => {
     });
   });
 });
+
+describe('automatic material resolution', () => {
+  const part = { id: 'a', name: 'Bearing', status: 1, isDeleted: false };
+  it.each(['', '  ', '???', 'a\u200Bb', 'a'.repeat(192)])(
+    'rejects invalid names %s',
+    async (name) => {
+      await expect(
+        PartMasterService.inspectAutomaticName(name),
+      ).rejects.toThrow('名称不规范');
+    },
+  );
+  it.each([
+    [{ ...part, status: 0 }],
+    [{ ...part, isDeleted: true }],
+    [part, part],
+  ])('keeps conflicts pending', async (...rows) => {
+    vi.mocked(prisma.master_parts.findMany).mockResolvedValueOnce(rows as any);
+    await expect(
+      PartMasterService.resolveAutomaticName('Bearing', 'r', prisma),
+    ).rejects.toThrow('人工审核');
+  });
+  it('links unique active identities without changing their source', async () => {
+    vi.mocked(prisma.master_parts.findMany).mockResolvedValueOnce([
+      part,
+    ] as any);
+    expect(
+      await PartMasterService.resolveAutomaticName('Bearing', 'r', prisma),
+    ).toEqual({ part, mode: 'LINK_EXISTING' });
+  });
+});
