@@ -32,6 +32,7 @@
     "check:prisma-migration": "bash ./scripts/check-prisma-migration.sh",
     "check:metric-governance": "node ./scripts/check-metric-governance.mjs",
     "check:docs-drift": "bash ./scripts/check-docs-drift.sh",
+    "check:gate-integrity": "node scripts/check-gate-integrity.mjs",
     "where:field": "node ./scripts/where-field.mjs",
     "docs:sync": "bash ./scripts/sync-project-state.sh",
     "check:dep": "vsh check-dep",

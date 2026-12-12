@@ -16,6 +16,10 @@ SCHEMA_PATH="apps/backend/prisma/schema.prisma"
 MIGRATIONS_DIR="apps/backend/prisma/migrations"
 
 BASE_REF="${1:-}"
+[[ -f "$SCHEMA_PATH" && -d "$MIGRATIONS_DIR" ]] || {
+  echo "[prisma-check] FAILED: missing schema or migrations directory." >&2
+  exit 1
+}
 if [[ -z "$BASE_REF" ]]; then
   if git rev-parse --verify origin/main >/dev/null 2>&1; then
     BASE_REF="origin/main"
@@ -24,6 +28,10 @@ if [[ -z "$BASE_REF" ]]; then
   fi
 fi
 
+if ! MIGRATION_FILES="$(rg --files "$MIGRATIONS_DIR" -g 'migration.sql' | sort)" || [[ -z "$MIGRATION_FILES" ]]; then
+  echo "[prisma-check] FAILED: cannot enumerate migration SQL." >&2
+  exit 1
+fi
 LONG_IDENTIFIERS="$(
   while IFS= read -r migration_file; do
     LC_ALL=C awk -F '`' -v file="$migration_file" '
@@ -35,8 +43,8 @@ LONG_IDENTIFIERS="$(
           }
         }
       }
-    ' "$migration_file"
-  done < <(rg --files "$MIGRATIONS_DIR" -g 'migration.sql' | sort)
+    ' "$migration_file" || exit 1
+  done <<<"$MIGRATION_FILES"
 )"
 
 if [[ -n "$LONG_IDENTIFIERS" ]]; then
@@ -49,9 +57,9 @@ MSG
 fi
 
 # Merge-base so we only look at what THIS branch changed.
-if ! MERGE_BASE="$(git merge-base "$BASE_REF" HEAD 2>/dev/null)"; then
-  echo "[prisma-check] cannot resolve merge-base with $BASE_REF; skipping."
-  exit 0
+if ! MERGE_BASE="$(git merge-base -- "$BASE_REF" HEAD 2>/dev/null)"; then
+  echo "[prisma-check] FAILED: cannot resolve merge-base with $BASE_REF." >&2
+  exit 1
 fi
 
 CHANGED="$(git diff --name-only "$MERGE_BASE" HEAD)"
@@ -61,7 +69,8 @@ if ! grep -qx "$SCHEMA_PATH" <<<"$CHANGED"; then
   exit 0
 fi
 
-if grep -qE "^${MIGRATIONS_DIR}/.+/migration\.sql$" <<<"$CHANGED"; then
+ADDED="$(git diff --name-only --diff-filter=A "$MERGE_BASE" HEAD -- "$MIGRATIONS_DIR")"
+if grep -qE "^${MIGRATIONS_DIR}/[^/]+/migration\.sql$" <<<"$ADDED"; then
   echo "[prisma-check] schema.prisma changed AND a migration was added — OK."
   exit 0
 fi
