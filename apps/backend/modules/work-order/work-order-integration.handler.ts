@@ -78,9 +78,9 @@ async function runAction(event: H3Event, action: IntegrationAction) {
  * the identity-bridge confidential client headers (503 when unconfigured,
  * 401 on mismatch). Acting-user checks happen in the service.
  */
-export function assertFulfillmentWorkOrderPermission(event: H3Event) {
+export async function assertFulfillmentWorkOrderPermission(event: H3Event) {
   assertIdentityClientHeaders(event);
-  if (!isWorkOrderManagedExternally()) {
+  if (!(await isWorkOrderManagedExternally())) {
     throw new BusinessError(ErrorCode.FORBIDDEN, '履约系统工单写入未启用', 403);
   }
 }
@@ -88,16 +88,16 @@ export function assertFulfillmentWorkOrderPermission(event: H3Event) {
 /**
  * Fulfillment work-order writes (create / update / cancel). The paths are
  * exempt from JWT in `middleware/3.auth.ts`; `authorize` runs before the body
- * is read or the database touched.
+ * is read.
  */
 export async function handleFulfillmentWorkOrderWrite(
   event: H3Event,
   action: IntegrationAction,
-  authorize: (event: H3Event) => void,
+  authorize: (event: H3Event) => Promise<void>,
 ) {
   setHeader(event, 'Cache-Control', 'no-store');
   try {
-    authorize(event);
+    await authorize(event);
     return useResponseSuccess(await runAction(event, action));
   } catch (error) {
     logApiError(`fulfillment-work-order-${action}`, error, undefined, event);

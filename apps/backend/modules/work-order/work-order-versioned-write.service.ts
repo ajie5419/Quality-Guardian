@@ -9,6 +9,7 @@ import { BusinessError } from '~/utils/business-error';
 import prisma from '~/utils/prisma';
 import { isPrismaNotFoundError } from '~/utils/prisma-error';
 
+import { writeAsOwner } from './work-order-owner.service';
 import { withAuditChannel } from './work-order-write.service';
 
 export async function buildScopedWorkOrderWhere(
@@ -31,6 +32,7 @@ export type WorkOrderScopeWhere = (
 ) => Promise<Prisma.work_ordersWhereInput>;
 
 export interface VersionedWorkOrderUpdate {
+  owner?: 'fulfillment' | 'qms';
   actorUserId: number | string;
   /** Write channel appended to the audit details (e.g. 履约系统). */
   auditChannel?: string;
@@ -70,10 +72,12 @@ export async function applyVersionedWorkOrderUpdate(
       version: expectedVersion,
       workOrderNumber: id,
     });
-    const result = await prisma.work_orders.updateMany({
-      where,
-      data: { ...input.updateData, version: { increment: 1 } },
-    });
+    const result = await writeAsOwner(input.owner ?? 'qms', (tx) =>
+      tx.work_orders.updateMany({
+        where,
+        data: { ...input.updateData, version: { increment: 1 } },
+      }),
+    );
     if (result.count === 0) {
       const exists = await prisma.work_orders.findFirst({
         where: await scopeWhere({ isDeleted: false, workOrderNumber: id }),
@@ -164,14 +168,18 @@ export async function deleteWorkOrderVersioned(
       event,
       userinfo,
     );
-    const result = await prisma.work_orders.updateMany({
-      where,
-      data: {
-        isDeleted: true,
-        updatedAt: new Date(),
-        ...(expectedVersion === undefined ? {} : { version: { increment: 1 } }),
-      },
-    });
+    const result = await writeAsOwner('qms', (tx) =>
+      tx.work_orders.updateMany({
+        where,
+        data: {
+          isDeleted: true,
+          updatedAt: new Date(),
+          ...(expectedVersion === undefined
+            ? {}
+            : { version: { increment: 1 } }),
+        },
+      }),
+    );
     if (expectedVersion === undefined && result.count !== 1) {
       throw new BusinessError('NOT_FOUND', '工单不存在', 404);
     }

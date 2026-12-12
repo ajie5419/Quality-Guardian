@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import type { EventHandlerRequest, H3Event } from 'h3';
 
 import { getHeader } from 'h3';
@@ -34,11 +35,12 @@ function resolveRequestIp(event: H3Event<EventHandlerRequest> | null) {
 export async function recordBusinessAuditLog(
   event: H3Event<EventHandlerRequest> | null,
   params: BusinessAuditLogParams,
+  tx?: Prisma.TransactionClient,
 ) {
   if (params.userId === undefined || params.userId === null) return;
 
   try {
-    await SystemLogService.recordAuditLog({
+    const entry = {
       action: params.action,
       detailsTemplate: params.detailsTemplate,
       detailsVariables: params.detailsVariables,
@@ -49,8 +51,12 @@ export async function recordBusinessAuditLog(
         ? getHeader(event, 'user-agent') || 'Unknown'
         : 'telegram-webhook',
       userId: String(params.userId),
-    });
+    };
+    await (tx
+      ? SystemLogService.recordAuditLog(entry, tx)
+      : SystemLogService.recordAuditLog(entry));
   } catch (error) {
+    if (tx) throw error;
     logApiError('audit-log', error);
   }
 }

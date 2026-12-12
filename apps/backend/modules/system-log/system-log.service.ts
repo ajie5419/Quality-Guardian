@@ -105,22 +105,25 @@ export const SystemLogService = {
   /**
    * Record an audit log for business operations
    */
-  async recordAuditLog(params: {
-    action: audit_logs_action;
-    detailsTemplate: string;
-    detailsVariables: Record<string, unknown>;
-    ipAddress?: string;
-    targetId: string;
-    targetType: string;
-    userAgent?: string;
-    userId: string;
-  }): Promise<AuditLog> {
+  async recordAuditLog(
+    params: {
+      action: audit_logs_action;
+      detailsTemplate: string;
+      detailsVariables: Record<string, unknown>;
+      ipAddress?: string;
+      targetId: string;
+      targetType: string;
+      userAgent?: string;
+      userId: string;
+    },
+    db: Pick<Prisma.TransactionClient, 'audit_logs'> = prisma,
+  ): Promise<AuditLog> {
     const details = renderAuditTemplateText(
       params.detailsTemplate,
       params.detailsVariables,
     );
 
-    return prisma.audit_logs.create({
+    return db.audit_logs.create({
       data: {
         userId: params.userId,
         action: params.action,

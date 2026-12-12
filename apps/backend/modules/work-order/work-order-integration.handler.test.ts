@@ -9,7 +9,16 @@ import {
 } from './work-order-integration.handler';
 import { WorkOrderIntegrationService } from './work-order-integration.service';
 
-vi.mock('~/utils/prisma', () => ({ default: {} }));
+const bootstrap = vi.hoisted(() => vi.fn());
+vi.mock('~/utils/prisma', () => ({
+  default: {
+    qms_work_order_settings: {
+      findUnique: async () => null,
+      createMany: bootstrap,
+      findUniqueOrThrow: async () => bootstrap.mock.lastCall?.[0].data[0],
+    },
+  },
+}));
 vi.mock('~/utils/api-logger', () => ({ logApiError: vi.fn() }));
 vi.mock('./work-order-integration.service', () => ({
   WorkOrderIntegrationService: {

@@ -28,6 +28,7 @@ vi.mock('./work-order-index.put.service', () => ({ default: writes.update }));
 vi.mock('./work-order-index.delete.service', () => ({
   default: writes.delete,
 }));
+const bootstrap = vi.hoisted(() => vi.fn());
 vi.mock('~/utils/prisma', () => {
   const table = () => ({
     create: vi.fn(),
@@ -37,7 +38,14 @@ vi.mock('~/utils/prisma', () => {
     updateMany: vi.fn(),
     upsert: vi.fn(),
   });
-  const client = { work_orders: table() };
+  const client = {
+    qms_work_order_settings: {
+      findUnique: async () => null,
+      createMany: bootstrap,
+      findUniqueOrThrow: async () => bootstrap.mock.lastCall?.[0].data[0],
+    },
+    work_orders: table(),
+  };
   return { default: client, prisma: client };
 });
 vi.mock('h3', async (original) => ({

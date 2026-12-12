@@ -126,6 +126,7 @@ export const WorkOrderIntegrationService = {
           status: WORK_ORDER_STATUS.OPEN,
           updatedAt: new Date(),
         },
+        owner: 'fulfillment',
         workOrderNumber: input.workOrderNumber,
       },
       actorUserId,
@@ -166,6 +167,7 @@ export const WorkOrderIntegrationService = {
     }
     await applyVersionedWorkOrderUpdate(event, {
       actorUserId,
+      owner: 'fulfillment',
       auditChannel: AUDIT_CHANNEL,
       expectedVersion: input.version,
       id: workOrderNumber,
@@ -190,6 +192,7 @@ export const WorkOrderIntegrationService = {
     try {
       await applyVersionedWorkOrderUpdate(event, {
         actorUserId,
+        owner: 'fulfillment',
         auditChannel: AUDIT_CHANNEL,
         auditTemplate: '取消工单: {{workOrderNumber}} ({{customerName}})',
         expectedVersion: input.version,

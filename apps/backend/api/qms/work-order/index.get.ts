@@ -31,7 +31,7 @@ export default defineValidatedHandler(
 
       return useResponseSuccess({
         ...result,
-        managedByFulfillment: isWorkOrderManagedExternally(),
+        managedByFulfillment: await isWorkOrderManagedExternally(),
       });
     } catch (error) {
       logApiError('work-order', error, undefined, event);

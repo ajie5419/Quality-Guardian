@@ -1,23 +1,26 @@
 import type { EventHandler } from 'h3';
 
-import process from 'node:process';
-
 import { ErrorCode } from '@qgs/shared';
 import { defineEventHandler } from 'h3';
 import { BusinessError, businessErrorResponse } from '~/utils/business-error';
 
-export const WORK_ORDER_MANAGED_EXTERNALLY_MESSAGE =
-  '工单由履约系统维护，请到履约系统操作';
+import {
+  readWorkOrderOwner,
+  WORK_ORDER_MANAGED_EXTERNALLY_MESSAGE,
+} from './work-order-owner.service';
+
+export { WORK_ORDER_MANAGED_EXTERNALLY_MESSAGE };
 
 /** A single explicit opt-in keeps the two writers mutually exclusive. */
-export function isWorkOrderManagedExternally() {
-  return process.env.QMS_FULFILLMENT_WORK_ORDER_WRITE_ENABLED === 'true';
+export async function isWorkOrderManagedExternally() {
+  const { isEnabled } = await readWorkOrderOwner();
+  return isEnabled;
 }
 
 /** Reject stale QMS clients before parsing their payloads. */
 export function defineQmsWorkOrderWrite(handler: EventHandler) {
-  return defineEventHandler((event) => {
-    if (isWorkOrderManagedExternally()) {
+  return defineEventHandler(async (event) => {
+    if (await isWorkOrderManagedExternally()) {
       return businessErrorResponse(
         event,
         new BusinessError(
