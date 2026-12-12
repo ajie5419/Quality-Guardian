@@ -13,6 +13,14 @@ const { mockAudit, mockCanonicalPair, mockWriteFields } = vi.hoisted(() => ({
 vi.mock('~/utils/prisma', () => {
   const client = {
     $queryRawUnsafe: vi.fn(),
+    async $transaction<T>(callback: (client: unknown) => Promise<T>) {
+      return callback(this);
+    },
+    $queryRaw: async (
+      _sql: TemplateStringsArray,
+      _id: string,
+      enabled: boolean,
+    ) => (enabled === true ? [{ id: 'fulfillment' }] : []),
     work_orders: {
       create: vi.fn(),
       findFirst: vi.fn(),

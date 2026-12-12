@@ -20,6 +20,7 @@ import {
   isPrismaUniqueConflictError,
 } from '~/utils/prisma-error';
 
+import { writeAsOwner } from './work-order-owner.service';
 import { mapWorkOrderStatus, parseWorkOrderStatus } from './work-order-status';
 
 /**
@@ -119,6 +120,7 @@ export async function buildWorkOrderUpdateData(
 }
 
 export interface WorkOrderCreateInput {
+  owner?: 'fulfillment' | 'qms';
   data: Omit<Prisma.work_ordersUncheckedCreateInput, 'workOrderNumber'>;
   workOrderNumber: string;
 }
@@ -146,12 +148,14 @@ export async function createOrRestoreWorkOrder(
         409,
       );
     }
-    const row = existing?.isDeleted
-      ? // qms-arch-allow R-SCOPE: create-restore of a soft-deleted work order;
-        // the workOrderNumber uniqueness check replaces scope here
-        // (PRODUCT_DECISION: restore-on-create semantics).
-        await prisma.work_orders.update({ where: { workOrderNumber }, data })
-      : await prisma.work_orders.create({ data: { workOrderNumber, ...data } });
+    const row = await writeAsOwner(input.owner ?? 'qms', (tx) =>
+      existing?.isDeleted
+        ? // qms-arch-allow R-SCOPE: create-restore of a soft-deleted work order;
+          // the workOrderNumber uniqueness check replaces scope here
+          // (PRODUCT_DECISION: restore-on-create semantics).
+          tx.work_orders.update({ where: { workOrderNumber }, data })
+        : tx.work_orders.create({ data: { workOrderNumber, ...data } }),
+    );
     await recordBusinessAuditLog(event, {
       userId: actorUserId,
       action: existing?.isDeleted ? 'UPDATE' : 'CREATE',

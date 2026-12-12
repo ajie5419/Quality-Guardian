@@ -2729,3 +2729,12 @@ enum idempotency_request_status {
   PROCESSING
   COMPLETED
 }
+
+// @module work-order
+model qms_work_order_settings {
+  id          String   @id @default(cuid())
+  isEnabled   Boolean  @default(false)
+  version     Int      @default(0)
+  updatedBy   String?
+  updatedAt   DateTime @updatedAt
+}

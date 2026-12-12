@@ -4,6 +4,25 @@ export const systemModule: ModuleDeclaration = {
   name: 'system',
   menus: [
     {
+      key: 'system-business-switches',
+      parentPath: '/system',
+      path: '/system/business-switches',
+      name: 'SystemBusinessSwitches',
+      component: 'system/business-switches/index',
+      authCode: 'System:BusinessSwitches:List',
+      order: 9,
+      type: 'menu',
+      meta: { icon: 'carbon:toggle', title: '业务功能开关' },
+      buttons: [
+        {
+          authCode: 'System:BusinessSwitches:Edit',
+          name: 'SystemBusinessSwitchesEdit',
+          order: 1,
+          title: '切换工单维护方',
+        },
+      ],
+    },
+    {
       key: 'system-inspection-settings',
       parentPath: '/system',
       path: '/system/inspection-settings',

@@ -8,6 +8,14 @@ const { mockBuildGovernedCanonicalWritePair } = vi.hoisted(() => ({
 
 vi.mock('~/utils/prisma', () => ({
   default: {
+    async $transaction<T>(callback: (client: unknown) => Promise<T>) {
+      return callback(this);
+    },
+    $queryRaw: async (
+      _sql: TemplateStringsArray,
+      _id: string,
+      enabled: boolean,
+    ) => (enabled === false ? [{ id: 'fulfillment' }] : []),
     work_orders: {
       create: vi.fn(),
       findFirst: vi.fn(),

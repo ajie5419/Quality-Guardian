@@ -27,6 +27,7 @@ import prisma from '~/utils/prisma';
 import { isPrismaUniqueConflictError } from '~/utils/prisma-error';
 
 import { buildWorkOrderImportGovernedFields } from './work-order-import-governance';
+import { writeAsOwner } from './work-order-owner.service';
 import { WorkOrderRequirementRouteService } from './work-order-requirement-route.service';
 import { mapWorkOrderStatus } from './work-order-status';
 import {
@@ -48,10 +49,12 @@ export const WorkOrderRouteService = {
       event,
       userinfo,
     );
-    const result = await prisma.work_orders.updateMany({
-      where,
-      data: { isDeleted: true, updatedAt: new Date() },
-    });
+    const result = await writeAsOwner('qms', (tx) =>
+      tx.work_orders.updateMany({
+        where,
+        data: { isDeleted: true, updatedAt: new Date() },
+      }),
+    );
     await recordBusinessAuditLog(event, {
       userId: userinfo.id,
       action: 'DELETE',
@@ -187,38 +190,42 @@ export const WorkOrderRouteService = {
             event,
             userinfo,
           );
-          const result = await prisma.work_orders.updateMany({
-            where,
-            data: {
-              customerName: item.customerName
-                ? String(item.customerName)
-                : undefined,
-              projectName: item.projectName
-                ? String(item.projectName)
-                : undefined,
-              ...fields,
-              quantity:
-                item.quantity === undefined || item.quantity === null
-                  ? undefined
-                  : parseWorkOrderQuantity(item.quantity, 1),
-              isDeleted: false,
-              version: { increment: 1 },
-            },
-          });
+          const result = await writeAsOwner('qms', (tx) =>
+            tx.work_orders.updateMany({
+              where,
+              data: {
+                customerName: item.customerName
+                  ? String(item.customerName)
+                  : undefined,
+                projectName: item.projectName
+                  ? String(item.projectName)
+                  : undefined,
+                ...fields,
+                quantity:
+                  item.quantity === undefined || item.quantity === null
+                    ? undefined
+                    : parseWorkOrderQuantity(item.quantity, 1),
+                isDeleted: false,
+                version: { increment: 1 },
+              },
+            }),
+          );
           if (result.count !== 1) {
             throw new Error('工单无权修改或已发生变化，请核对后重试');
           }
         } else {
           // A concurrent insert must fail this row, never become an unscoped update.
-          await prisma.work_orders.create({
-            data: {
-              workOrderNumber: woNumber,
-              customerName: String(item.customerName || '未知客户'),
-              projectName: String(item.projectName || ''),
-              ...fields,
-              quantity: parseWorkOrderQuantity(item.quantity, 1),
-            },
-          });
+          await writeAsOwner('qms', (tx) =>
+            tx.work_orders.create({
+              data: {
+                workOrderNumber: woNumber,
+                customerName: String(item.customerName || '未知客户'),
+                projectName: String(item.projectName || ''),
+                ...fields,
+                quantity: parseWorkOrderQuantity(item.quantity, 1),
+              },
+            }),
+          );
         }
         successCount++;
       } catch (error) {
