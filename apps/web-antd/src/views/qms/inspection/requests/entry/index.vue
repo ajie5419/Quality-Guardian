@@ -426,7 +426,7 @@ watch(
       <Tabs.TabPane key="form" tab="报检单">
         <Form class="inspection-entry-form" layout="vertical">
           <InspectionRequestEntryFormFields
-            v-model:form="requestForm"
+            :form="requestForm"
             v-model:attachment-file-list="attachmentFileList"
             :upload-action="QMS_UPLOAD_ACTIONS.PUBLIC_UPLOAD"
             :before-upload="handleBeforeUpload"

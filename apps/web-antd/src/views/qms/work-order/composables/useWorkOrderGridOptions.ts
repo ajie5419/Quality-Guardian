@@ -174,6 +174,9 @@ export function useWorkOrderGridOptions(options: {
       reserve: true,
       highlight: true,
     },
+    rowConfig: {
+      keyField: 'id',
+    },
     toolbarConfig: {
       export: options.canExport.value,
       refresh: true,

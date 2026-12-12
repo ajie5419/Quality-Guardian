@@ -8,6 +8,7 @@ import type { TreeSelectNode, VxeCheckboxChangeParams } from '#/types';
 import { onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
+import { Page } from '@vben/common-ui';
 import { useI18n } from '@vben/locales';
 
 import { Alert, Button } from 'ant-design-vue';

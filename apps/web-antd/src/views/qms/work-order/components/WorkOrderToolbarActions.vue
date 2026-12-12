@@ -3,6 +3,7 @@ import type { Dayjs } from 'dayjs';
 
 import { computed } from 'vue';
 
+import { IconifyIcon } from '@vben/icons';
 import { useI18n } from '@vben/locales';
 
 import { Button, DatePicker, Segmented, Select, Space } from 'ant-design-vue';

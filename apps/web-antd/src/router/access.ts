@@ -16,6 +16,12 @@ const forbiddenComponent = () => import('#/views/_core/fallback/forbidden.vue');
 
 async function generateAccess(options: GenerateMenuAndRoutesOptions) {
   const pageMap: ComponentRecordType = import.meta.glob('../views/**/*.vue');
+  const architectureView = pageMap['../views/_dev/architecture/index.vue'];
+  if (architectureView) {
+    // Preserve compatibility with existing backend menu rows created before
+    // the architecture page moved under the development-only view group.
+    pageMap['../views/system/architecture/index.vue'] = architectureView;
+  }
 
   const layoutMap: ComponentRecordType = {
     BasicLayout,
