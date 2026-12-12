@@ -306,6 +306,39 @@ describe('check-gate-integrity against a real fixture', () => {
     }
   }, 120_000);
 
+  it('catches a disabled changed-only rule using the requested base', () => {
+    const { cwd, base } = fixture();
+    try {
+      const script = path.join(cwd, 'scripts/check-qms-architecture.sh');
+      const source = readFileSync(script, 'utf8');
+      expect(source).toContain('check_b_map1() {');
+      writeFileSync(
+        script,
+        source.replace('check_b_map1() {', 'check_b_map1() {\n  return 0'),
+      );
+      write(
+        cwd,
+        'apps/backend/api/unmapped/index.get.ts',
+        'export default () => 1;\n',
+      );
+      // HEAD already contains the route. Only comparison to the original base reveals it.
+      commit(cwd, 'test: disable the map check and add an unmapped route');
+      const result = spawnSync('node', [GUARD, '--base', base], {
+        cwd,
+        encoding: 'utf8',
+        env: { ...process.env, BASE_REF: 'HEAD' },
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        'base qms-architecture-changed gate fails',
+      );
+      expect(result.stderr).toContain('[B-MAP1]');
+      expect(result.stderr).toContain('apps/backend/api/unmapped/');
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it('fails closed on an unknown base ref', () => {
     const { cwd } = fixture();
     try {

@@ -89,22 +89,25 @@ const REHEARSABLE_GATES = [
       cwd: candidateRoot,
     }),
   },
-  {
-    label: 'qms-architecture',
+  // B-MAP1 and B-GF only run in changed mode. Pin their diff to --base
+  // even when the caller has an unrelated BASE_REF in the environment.
+  ...['--all', '--changed'].map((scope) => ({
+    label: scope === '--all' ? 'qms-architecture' : 'qms-architecture-changed',
     inputs: ['apps/backend/modules', 'apps/web-antd/src/views/qms'],
-    command: (candidateRoot, baseAssetDir) => ({
+    command: (candidateRoot, baseAssetDir, baseRef) => ({
       argv: [
         'bash',
         path.join(baseAssetDir, 'check-qms-architecture.sh'),
-        '--all',
+        scope,
       ],
       env: {
+        BASE_REF: baseRef,
         QMS_ARCH_ROOT_DIR: candidateRoot,
         QMS_ARCH_BASELINE: path.join(baseAssetDir, path.basename(BASELINE)),
       },
       cwd: candidateRoot,
     }),
-  },
+  })),
   {
     label: 'metric-governance',
     inputs: ['apps/backend/prisma/schema.prisma'],
