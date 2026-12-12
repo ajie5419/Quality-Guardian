@@ -8,6 +8,8 @@ import { Button, Drawer, Tag } from 'ant-design-vue';
 
 import { useMobileViewport } from '#/hooks/useMobileViewport';
 
+import { dispatchSourceLabels } from '../dispatch-source';
+
 export interface DispatchDetailDrawerProps {
   open: boolean;
   request?: InspectionRequest;
@@ -200,6 +202,36 @@ function requestIdentity(request: InspectionRequest) {
 
         <div class="rounded border border-gray-100 bg-white p-3">
           <div class="mb-2 text-sm font-medium text-gray-900">执行信息</div>
+          <div
+            v-if="props.request.dispatchHistory?.length"
+            class="mb-3 space-y-2 rounded bg-gray-50 p-3 text-xs"
+          >
+            <div
+              v-for="(entry, index) in props.request.dispatchHistory"
+              :key="index"
+              class="space-y-1"
+            >
+              <strong>{{ dispatchSourceLabels[entry.source] }}</strong>
+              <span class="ml-2 text-gray-500">{{
+                props.formatDateTime(entry.at)
+              }}</span>
+              <div v-if="entry.inspector">
+                检验员 · {{ entry.inspector }} ·
+                {{ entry.source === 'AUTO' ? '规则配置人' : '调度人' }} ·
+                {{ entry.actor }}
+              </div>
+              <div v-if="entry.condition">
+                匹配条件 · {{ entry.condition }} · 工序 ·
+                {{ entry.process || '—' }} · 班组 · {{ entry.team || '—' }}
+              </div>
+              <div v-if="entry.ruleId" class="break-all text-gray-500">
+                规则 ID · {{ entry.ruleId }}
+              </div>
+              <div v-if="entry.reason" class="text-amber-700">
+                {{ entry.reason }}
+              </div>
+            </div>
+          </div>
           <div class="grid gap-2 text-sm sm:grid-cols-2">
             <div>
               <div class="text-xs text-gray-500">调度人</div>

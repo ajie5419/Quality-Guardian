@@ -255,7 +255,10 @@ export const SupplierService = {
     });
   },
 
-  async listActiveOptions(options: { category: string; keyword?: string }) {
+  async listActiveOptions(
+    options: { category: string; keyword?: string },
+    limit: null | number = 100,
+  ) {
     const keyword = String(options.keyword || '').trim();
     const suppliers = await prisma.suppliers.findMany({
       where: {
@@ -265,7 +268,7 @@ export const SupplierService = {
       },
       orderBy: { name: 'asc' },
       select: { id: true, name: true },
-      take: 100,
+      take: limit ?? undefined,
     });
     return suppliers.map((supplier) => ({
       label: supplier.name,

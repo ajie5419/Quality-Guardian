@@ -20,6 +20,7 @@ import { convertToTreeSelectData } from '#/types';
 import QmsPageShell from '#/views/qms/shared/components/QmsPageShell.vue';
 
 import { useClaimOptions, useSeverityOptions } from '../issues/constants';
+import AutoDispatchSettings from './components/AutoDispatchSettings.vue';
 import InspectionRequestEntryModal from './components/InspectionRequestEntryModal.vue';
 import InspectionRequestFilterBar from './components/InspectionRequestFilterBar.vue';
 import InspectionRequestInspectorStatus from './components/InspectionRequestInspectorStatus.vue';
@@ -388,7 +389,9 @@ watch(
         <InspectionRequestPageHeader
           @open-entry="openRequestEntry"
           @refresh="refreshInspectionRequestPage"
-        />
+        >
+          <AutoDispatchSettings v-if="canConfigQrBase && canDispatch" />
+        </InspectionRequestPageHeader>
 
         <InspectionRequestStatsCards
           :stats="requestStats"

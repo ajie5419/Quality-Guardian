@@ -6,6 +6,14 @@ inspection 是 QMS 的检验域模块，覆盖检验记录、检验表模板、�
 
 模块内业务逻辑必须留在 `apps/backend/modules/inspection/`；API 层只做认证、参数读取和调用 service。其他模块需要 inspection 能力时，只能通过 `index.ts` 暴露的公开服务访问，不能 import inspection 内部文件。
 
+## 自动派单
+
+报检任务页的「自动派单设置」使用数据库总开关，未配置时关闭。配置和预览均要求管理员、派单权限和 inspection 全部数据范围。工序使用 processes.id，班组按 V2 责任类型和 ID 匹配，内部为责任部门，外协和来料为对应类别供应商，不使用旧 TEAM 字典或外部工序默认部门，检验员使用启用的 QC 用户 ID。组合条件优先于班组，班组优先于工序。相同条件只允许一条启用规则，配置变更按总版本校验。预览忽略总开关，不产生任务或通知。
+
+首次提交后及物料审批通过后调用 `tryAutoDispatch`，不扫描历史任务。每次执行复核规则最后保存人的账号、管理员权限、派单权限和数据范围，并复核目标主数据和 QC 资格。以该账号作为授权调度人，页面显示系统自动派单，详情保留规则与人员快照。只处理未指派的 SUBMITTED 任务，事务内锁定配置行、校验配置版本与报检单更新时间，派单任务与历史同时写入。人工改派沿用原流程并追加记录。
+
+成功后仅发送检验员派单通知。未匹配、规则失效或执行失败时保留人工派单入口，待派提醒走原微信和 Telegram 通道。最高优先级规则失效时不改派给低优先级规则。匿名回执与幂等重放保留提交结果，实际进度以查询为准。提交后进程异常中断时，待派列表可人工接管。
+
 ## 当前结构
 
 - `inspection.service.ts`、`inspection-core.service.ts`：检验记录兼容入口与核心门面。
@@ -26,7 +34,7 @@ inspection 是 QMS 的检验域模块，覆盖检验记录、检验表模板、�
 | 状态 | 含义 | 进入方式 | 允许的后续动作 |
 | --- | --- | --- | --- |
 | `SUBMITTED` | 已提交，等待派工 | 后台新增或 public 扫码报检 | 派工、删除 |
-| `DISPATCHED` | 已派发给检验员 | 调度人派工 | 完成检验、重新派工 |
+| `DISPATCHED` | 已派发给检验员 | 自动派单或调度人派工 | 完成检验、重新派工 |
 | `INSPECTING` | 检验中或检验失败待处理 | 完成检验结果为 `FAIL` 时保持未关闭 | 复检/再次完成检验 |
 | `CLOSED` | 检验完成并关闭 | 完成检验结果为 `PASS` | 不允许重复派工或重复关闭 |
 | `CANCELLED` | 已取消 | 预留状态 | 不参与当前主流程 |
@@ -191,7 +199,7 @@ Dashboard API contracts and Vue row keys carry the same stable IDs. A display na
 - A submission with `requestedPartName` first performs an exact lookup of active, non-deleted material master data. A unique match links the request directly and creates no material application; only an unmatched or ambiguous name creates the `qms_inspection_material_requests` application in the same transaction.
 - Pending applications are reviewed only by authenticated users with material approval permission. Review controls are available in both the back-office material request queue and the dispatch workflow; public request entry does not expose review status or review controls.
 - Approval uses either `LINK_EXISTING` or `CREATE`. Both operations go through `PartMasterService` in the same database transaction, then backfill the canonical `partId/partName` and mark the application `APPROVED`.
-- Dispatch always verifies that `partId` is present and no pending material application exists. Approval publishes the normal pending-dispatch notification only after the canonical identity has been committed.
+- Dispatch always verifies that `partId` is present and no pending material application exists. Approval attempts automatic dispatch after the canonical identity is committed. Pending notifications are reserved for requests that still need manual dispatch.
 - Rejection records the reviewer remark, marks the application `REJECTED`, and cancels the linked inspection request. A rejected request cannot be dispatched.
 
 `inspections.partId/partName` 是检验记录的正式部件身份。`level1Component/level2Component/materialName` 是历史业务快照，不得再用于部件关联或聚合。回填优先继承关联报检的确定 ID；冲突、重名、无匹配进入 `unresolved_master_data_refs`，不猜测。回填只补 ID，已有历史名称快照不被覆盖。

@@ -21,6 +21,7 @@ import { BusinessError } from '~/utils/business-error';
 import prisma from '~/utils/prisma';
 import { notifyTelegramNewRequest } from '~/utils/telegram-bot';
 
+import { tryAutoDispatch } from './auto-dispatch.service';
 import {
   INSPECTION_REQUEST_STATUS,
   mapInspectionRequest,
@@ -266,6 +267,15 @@ export const InspectionMaterialRequestService = {
       userId: reviewedById,
     });
     const mapped = mapInspectionRequest(request);
+    const dispatched = await tryAutoDispatch(request);
+    if (dispatched) {
+      if (!('skipped' in dispatched))
+        publishInspectionRequestCreated({
+          ...mapped,
+          status: dispatched.status,
+        });
+      return 'skipped' in dispatched ? mapped : dispatched;
+    }
     publishInspectionRequestCreated(mapped);
     void WxSubscribeMessageService.sendPendingDispatchCreated({
       partName: mapped.partName,

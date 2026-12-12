@@ -2013,7 +2013,34 @@ model qms_task_dispatches {
   @@index([typeId], map: "qms_task_dispatches_typeId_fkey")
 }
 
+model qms_auto_dispatch_settings {
+  id        String   @id @default(cuid())
+  isEnabled   Boolean  @default(false)
+  version   Int      @default(0)
+  updatedBy String
+  updatedAt DateTime @updatedAt
+}
+
+model qms_auto_dispatch_rules {
+  id          String   @id @default(cuid())
+  processId   String?
+  // Legacy TEAM IDs must never be interpreted as V2 departments or suppliers.
+  teamId      String?
+  responsibilityKey String? @db.VarChar(224)
+  inspectorId String
+  isEnabled     Boolean  @default(true)
+  remark      String?  @db.VarChar(300)
+  createdBy   String
+  updatedBy   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isEnabled, processId, teamId])
+  @@index([isEnabled, processId, responsibilityKey], map: "qms_auto_dispatch_responsibility_idx")
+}
+
 model qms_inspection_requests {
+  dispatchHistory         Json?
   id                      String                               @id @default(cuid())
   requestNo               String                               @unique
   workOrderNumber         String
