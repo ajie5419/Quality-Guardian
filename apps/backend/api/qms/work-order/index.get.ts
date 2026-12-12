@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isWorkOrderManagedExternally } from '~/modules/work-order/work-order-managed-externally';
 import { parseWorkOrderListQuery } from '~/modules/work-order/work-order-query';
 import { WorkOrderService } from '~/modules/work-order/work-order.service';
 import { logApiError } from '~/utils/api-logger';
@@ -28,7 +29,10 @@ export default defineValidatedHandler(
         dataScope: event.context.dataScope,
       });
 
-      return useResponseSuccess(result);
+      return useResponseSuccess({
+        ...result,
+        managedByFulfillment: isWorkOrderManagedExternally(),
+      });
     } catch (error) {
       logApiError('work-order', error, undefined, event);
       return internalServerErrorResponse(

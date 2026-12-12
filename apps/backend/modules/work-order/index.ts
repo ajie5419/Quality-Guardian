@@ -6,8 +6,7 @@ export {
   handleFulfillmentWorkOrderWrite,
 } from './work-order-integration.handler';
 export {
-  assertQmsWorkOrderWritePermission,
-  rejectQmsWorkOrderWrite,
+  isWorkOrderManagedExternally,
   WORK_ORDER_MANAGED_EXTERNALLY_MESSAGE,
 } from './work-order-managed-externally';
 export * from './work-order.service';

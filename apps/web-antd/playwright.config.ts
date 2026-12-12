@@ -17,6 +17,10 @@ if (
 export default defineConfig({
   testDir: './e2e',
   testMatch: '**/*.spec.ts',
+  testIgnore:
+    process.env.QMS_FULFILLMENT_WORK_ORDER_WRITE_ENABLED === 'true'
+      ? ['**/work-order.spec.ts']
+      : ['**/fulfillment-ownership.spec.ts'],
   forbidOnly: true,
   fullyParallel: false,
   workers: 1,

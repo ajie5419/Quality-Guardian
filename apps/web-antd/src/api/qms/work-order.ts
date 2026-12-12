@@ -48,7 +48,9 @@ export async function getWorkOrderList(params?: {
   workOrderNumber?: string;
   year?: number;
 }) {
-  return requestClient.get<WorkOrderListResult>(QMS_API.WORK_ORDER, {
+  return requestClient.get<
+    WorkOrderListResult & { managedByFulfillment: boolean }
+  >(QMS_API.WORK_ORDER, {
     params,
   });
 }
@@ -72,6 +74,7 @@ export async function getWorkOrderListPage(params?: {
   const normalized = normalizeListResponse<WorkOrderItem>(raw);
   return {
     ...normalized,
+    managedByFulfillment: raw.managedByFulfillment,
     summary: Array.isArray(raw.summary) ? raw.summary : [],
   };
 }
