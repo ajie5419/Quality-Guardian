@@ -23,6 +23,21 @@ const job =
 const block = job.match(/ {8}run: \|\n((?: {10}.*\n)+)/)?.[1];
 const incrementalRun = block?.replaceAll(/^ {10}/gm, '') ?? '';
 
+it('does not reuse typecheck results across commits with different shared types', () => {
+  const typecheck = workflow
+    .split('\n  typecheck:\n')[1]
+    ?.split('\n  qms-arch:\n')[0];
+  expect(typecheck).toContain('run: pnpm run check:type');
+  expect(typecheck).not.toContain('.turbo');
+});
+
+it('passes the shard flag to Vitest before any argument separator', () => {
+  expect(workflow).toContain('shard: [1, 2]');
+  expect(workflow).toContain(
+    `run: pnpm exec vitest run --dom --shard=\${{ matrix.shard }}/2`,
+  );
+});
+
 it('keeps all gates blocking in the existing job and supplies the event base with full history', () => {
   expect(job).toContain('fetch-depth: 0');
   expect(job).toContain(
