@@ -12,7 +12,7 @@
 rtk vitest run apps/backend                              # 后端全量（明确需要时）
 rtk vitest run apps/backend/modules/supplier/supplier.service.test.ts  # 定向
 pnpm exec vitest --watch                                 # 监听模式
-rtk vitest run scripts/e2e/safety.test.mjs                 # 隔离环境守卫的纯函数测试
+rtk vitest run --config scripts/e2e/vitest.config.ts                 # 隔离环境守卫的纯函数测试
 pnpm test:e2e                                            # 真实 Web E2E，全生命周期
 ```
 
@@ -91,13 +91,15 @@ QGS_E2E_SCOPE=work-order-risk pnpm test:e2e       # 工单权限与重复状态
 
 当前状态与最近一次源码实测以 [统一验收报告](web-e2e-verification.md) 为准，完整路径见 [覆盖矩阵](web-e2e-business-coverage.md)。业务成功写入必须走 UI；seed 只初始化角色、权限、部门、主数据、菜单等前置条件，不生成被测报检/派工/检验/不合格/售后/计量/监督/供应商记录。非法参数及越权拒绝可使用真实 HTTP，不能代替成功闭环的 UI 操作。
 
-检出的缺陷按项目档案 §7 区分本次相关问题与无关存量问题，不因一次 E2E 自动扩大整改范围。E2E 当前由本机原生容器编排，不在 CI 中运行；不含移动端或微信小程序。
+检出的缺陷按项目档案 §7 区分本次相关问题与无关存量问题，不因一次 E2E 自动扩大整改范围。E2E 当前由本机容器编排，不在 CI 中运行；不含移动端或微信小程序。
 
 监督的域细节：以实际 `/qms/supervision` 的项目/计划/日报/问题流程为准，不虚构审批。读权限共享，写权限为创建者所有权与 RBAC，不能套用报检的部门隔离。处理表单每次打开生成新请求键，丢响应保留原键；服务端幂等事务在窗口内重放原结果并检查当前所有权，同键不同 payload 返回 409。立即重试仍可能被全局防重拒绝；超过窗口后须核验原 ID 和完整数据不变，新键相同内容的合法后续跟进允许新增。未带键的既有调用保持旧行为。
 
-### macOS 原生容器运行
+### 本机容器运行
 
-使用 Contained 所调用的 Apple `container` CLI，无需 Docker。先确认原生容器系统已可用、镜像 `mysql:8.0` / `redis:alpine` 可获得，项目依赖已安装。安装本项目 Playwright 对应的浏览器：
+可用 `QGS_E2E_CONTAINER_BACKEND=docker pnpm test:e2e` 显式选择本机 Docker。仅接受当前 Docker 上下文的 Unix 套接字。Docker 缺少镜像时会尝试拉取，Apple 模式仍使用本机已有镜像。
+
+默认使用 Contained 所调用的 Apple `container` CLI，无需 Docker。先确认原生容器系统已可用、镜像 `mysql:8.0` / `redis:alpine` 可获得，项目依赖已安装。安装本项目 Playwright 对应的浏览器：
 
 ```bash
 PLAYWRIGHT_BROWSERS_PATH="$PWD/.cache/playwright" pnpm exec playwright install chromium
@@ -109,7 +111,7 @@ pnpm test:e2e
 ### 数据库与资源隔离
 
 - 每次生成独立运行 ID、数据库、MySQL 账号、数据库/Redis/JWT/登录凭据；凭据仅在内存中生成，通过子进程环境及 `container -e KEY` 注入，不写凭据文件、不把值放在 CLI 参数中。
-- 显式 `QGS_E2E_MODE=isolated` 与 `NODE_ENV=test`，只准 `127.0.0.1`，四个本次独占端口均动态分配。第一阶段只支持本机原生容器；CI host 接入留第二阶段，当前不接受远端 host。
+- 显式 `QGS_E2E_MODE=isolated` 与 `NODE_ENV=test`，只准 `127.0.0.1`，四个本次独占端口均动态分配。支持 Apple container 和本机 Docker Unix 套接字，不接受远端主机。
 - 每次迁移/seed 前校验运行 owner、数据库、账号、端口及现场容器 ID、owner label、允许镜像和 loopback 端口绑定；连接就绪时同时核对数据库实际名称与 MySQL 当前账号。仅有数据库名称 `_test` 后缀不足以通过。
 - 不继承调用者的数据库、云存储、通知或 JWT 环境。后端源码仅按明确目录复制到临时目录，排除 `.env*`，禁用 Nitro dotenv 加载；Web 的 Vite 环境加载在隔离模式只读进程环境，`envDir=false` 且关闭 mock 插件。
 - seed 建立两个启用部门、报检/调度用户、同部门两个真实 QC、异部门调度及只读用户，采用 RBAC V2 链接及明确的 ALL/DEPT 策略；QC 具有 Close 和自己创建的不合格项 Edit 权限，异部门策略保存实际部门 ID。部件、工序及 PROCESS/INCOMING 可用选项、启用供应商、缺陷一级/二级分类、客户字典、工单、BOM 和菜单父节点都是真实 canonical 数据。所有主键动态 cuid；BOM 使用 `master_parts.id`，工序选项使用 `processes.id`，客户快照配对字典 ID，不使用 super 豁免，也不制造 TEAM/供应商映射。

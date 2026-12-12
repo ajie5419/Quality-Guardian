@@ -1,8 +1,10 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
+import { ownerLabel, resolveContainerBackend } from './container-backend.mjs';
+
 const execute = promisify(execFile);
-export const ownerLabel = 'qgs.e2e.owner';
+export { ownerLabel };
 
 /** Names alone are not ownership evidence: verify live labels, ports and image. */
 export function assertTarget(env) {
@@ -82,13 +84,14 @@ export function assertOwnedResource(env, kind, row) {
 export async function inspectOwned(env, kind) {
   assertTarget(env);
   const name = env[`QGS_E2E_${kind.toUpperCase()}_CONTAINER`];
-  const { stdout } = await execute('container', ['inspect', name], {
+  const backend = resolveContainerBackend(env);
+  const { stdout } = await execute(backend.binary, backend.inspectArgs(name), {
     env,
-    maxBuffer: 1024 * 1024,
-    timeout: 10_000,
+    maxBuffer: 4 * 1024 * 1024,
+    timeout: 30_000,
   });
   const [row] = JSON.parse(stdout);
-  return assertOwnedResource(env, kind, row);
+  return assertOwnedResource(env, kind, backend.normalizeInspect(row));
 }
 
 /** Run this immediately before every migration or seed, including direct calls. */
