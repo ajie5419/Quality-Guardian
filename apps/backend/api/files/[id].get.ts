@@ -1,4 +1,5 @@
 import { defineEventHandler } from 'h3';
+import { authorizeFileCenterRead } from '~/modules/file-storage/file-read-access';
 import { FileStorageService } from '~/modules/file-storage/file-storage.service';
 import { logApiError } from '~/utils/api-logger';
 import {
@@ -9,6 +10,8 @@ import {
 import { getRequiredRouterParam } from '~/utils/route-param';
 
 export default defineEventHandler(async (event) => {
+  await authorizeFileCenterRead(event);
+
   const id = getRequiredRouterParam(event, 'id', 'File ID is required');
   if (typeof id !== 'string') return id;
 

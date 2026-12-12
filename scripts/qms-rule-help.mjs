@@ -132,10 +132,10 @@ register(
   'docs/testing.md',
 );
 register(
-  'B-AUTH1 B-AUTH2',
-  '写入口缺少声明授权，或前端使用未登记权限码。',
-  '使用现有共享权限码并调用 authorizeWrite/requireSystemAdmin；新增权限在模块声明中登记。public 例外仅按现有契约处理。',
-  'await authorizeWrite(event, INSPECTION_REQUEST_PERMISSION_CODES.CLOSE);',
+  'B-AUTH1 B-AUTH2 B-AUTH3',
+  '写入口或文件读取入口缺少声明授权，或前端使用未登记权限码。',
+  '写入口调用 authorizeWrite/requireSystemAdmin；文件中心读入口调用 authorizeFileCenterRead；新增权限在模块声明中登记。public 例外仅按现有契约处理。',
+  'await authorizeFileCenterRead(event);',
   'docs/permission-module.md',
 );
 register(

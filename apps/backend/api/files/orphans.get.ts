@@ -1,4 +1,5 @@
 import { defineEventHandler, getQuery } from 'h3';
+import { authorizeFileCenterRead } from '~/modules/file-storage/file-read-access';
 import { FileStorageService } from '~/modules/file-storage/file-storage.service';
 import { logApiError } from '~/utils/api-logger';
 import {
@@ -7,6 +8,8 @@ import {
 } from '~/utils/response';
 
 export default defineEventHandler(async (event) => {
+  await authorizeFileCenterRead(event);
+
   try {
     const query = getQuery(event);
     const result = await FileStorageService.listOrphanFiles({
