@@ -66,8 +66,11 @@ export function buildSyncPage<T extends { updatedAt: string }>(
 
 async function listWorkOrders({ cursor, limit }: SyncRequest) {
   const rows = await WorkOrderService.listSyncPage(cursor, limit);
-  // Same shape as the integration write responses (contract v1).
-  const items = rows.map((row) => toFulfillmentWorkOrder(row));
+  // The contract date belongs to the sync feed only.
+  const items = rows.map((row) => ({
+    ...toFulfillmentWorkOrder(row),
+    effectiveTime: row.effectiveTime ? iso(row.effectiveTime) : null,
+  }));
   return buildSyncPage(items, limit, (item) => item.workOrderNumber);
 }
 
