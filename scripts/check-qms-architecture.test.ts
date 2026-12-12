@@ -2089,6 +2089,38 @@ export async function loadInspectionRequestStatsData() {
       rmSync(rootDir, { force: true, recursive: true });
     }
   });
+
+  it('requires explicit authorization on every file-center read endpoint', () => {
+    const rootDir = createFixture({
+      'apps/backend/api/files/bad.get.ts': `
+import { defineEventHandler } from 'h3';
+import { authorizeFileCenterRead } from '~/modules/file-storage/file-read-access';
+// await authorizeFileCenterRead(event);
+export default defineEventHandler(() => ({ ok: true }));
+`,
+      'apps/backend/api/files/good.get.ts': `
+import { defineEventHandler } from 'h3';
+import { authorizeFileCenterRead } from '~/modules/file-storage/file-read-access';
+export default defineEventHandler(async (event) => {
+  await authorizeFileCenterRead(event);
+  return { ok: true };
+});
+`,
+    });
+
+    try {
+      const result = runCheck(rootDir);
+      expect(result.status).toBe(1);
+      expect(result.output).toContain('[B-AUTH3]');
+      expect(result.output).toContain('apps/backend/api/files/bad.get.ts');
+      expect(result.output).not.toContain(
+        '[B-AUTH3] apps/backend/api/files/good.get.ts',
+      );
+      expect(result.output).toContain('规则 B-AUTH3 原因：');
+    } finally {
+      rmSync(rootDir, { force: true, recursive: true });
+    }
+  });
 });
 
 describe('qms repair guidance', () => {

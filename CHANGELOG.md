@@ -6,6 +6,12 @@
 - QMS 工单页隐藏新建、编辑、导入、删除、批量删除，显示「工单由履约系统维护」提示；`api/qms/work-order` 的 `index.post`/`index.put`/`import.post`/`index.delete`/`batch-delete.post` 一律 403「工单由履约系统维护，请到履约系统操作」。工单要求等子功能不变。
 - 验证：后端定向单测、全量后端 vitest、前后端类型检查、改动文件 ESLint/Prettier、`check:qms-arch`、`check:docs-drift` 通过；桌面 Web E2E 规格已按新行为改写，但本环境无 macOS container，未实际执行。上线须先备份数据库，QMS 发版后履约紧接着发版。
 
+### 2026-10-22 修复文件中心读取越权（QGX-01）
+
+- 文件中心列表、统计、孤立文件、详情、下载、预览和缩略图读取统一要求 `QMS:FileCenter:List` 权限；仅有登录态但无文件中心权限的用户不再能够枚举或读取文件资产。
+- 新增集中读权限守卫，并增加 B-AUTH3 架构规则，阻止 `apps/backend/api/files/**/*.get.ts` 再次遗漏显式授权。
+- 验证：读权限守卫 2 项测试、架构检查器 41 项测试、后端 TypeScript、目标 ESLint、增量架构和 `git diff --check` 通过。未启动业务服务、连接数据库或验证生产部署。
+
 ### 2026-10-21 A3：Telegram webhook 缺密钥时拒绝请求
 
 - 未配置或空 `TELEGRAM_WEBHOOK_SECRET` 返回 503，已配置但缺头或不匹配返回 401；按 UTF-8 字节长度判断后使用 `timingSafeEqual` 比较，保留非空 `x-tg-secret` 优先于标准 Telegram 请求头的规则。

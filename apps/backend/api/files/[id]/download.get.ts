@@ -1,8 +1,8 @@
 import { defineEventHandler, setResponseStatus } from 'h3';
+import { authorizeFileCenterRead } from '~/modules/file-storage/file-read-access';
 import { FileStorageService } from '~/modules/file-storage/file-storage.service';
 import { recordBusinessAuditLog } from '~/modules/system-log/audit-log';
 import { logApiError } from '~/utils/api-logger';
-import { getCurrentUser } from '~/utils/current-user';
 import { useResponseError } from '~/utils/response';
 import { getRequiredRouterParam } from '~/utils/route-param';
 
@@ -11,7 +11,7 @@ function encodeDownloadName(name: string) {
 }
 
 export default defineEventHandler(async (event) => {
-  const userinfo = getCurrentUser(event);
+  const userinfo = await authorizeFileCenterRead(event);
 
   const id = getRequiredRouterParam(event, 'id', 'File ID is required');
   if (typeof id !== 'string') return id;

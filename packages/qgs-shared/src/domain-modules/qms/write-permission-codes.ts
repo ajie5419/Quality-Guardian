@@ -1,3 +1,7 @@
+export const FILE_CENTER_PERMISSION_CODES = {
+  LIST: 'QMS:FileCenter:List',
+} as const;
+
 /**
  * Permission codes for metrology (backend-enforced via authorizeWrite).
  * Values mirror the historic menu button codes in rbac_permissions.

@@ -105,6 +105,7 @@ Rules:
   B-TEST3: tests importing ~/utils/prisma must also vi.mock it
   B-AUTH1: write endpoints (post/put/delete/patch) must declare authorization (authorizeWrite/requireSystemAdmin) unless public
   B-AUTH2: frontend permission codes must be declared (shared enum or module menu authCode)
+  B-AUTH3: file-center read endpoints must declare file read authorization
   B-N1: Boolean scalar fields must be prefixed with is/has
   B-N2: DateTime scalar fields must end with At or a documented semantic-time name
   B-N3: scalar field names must be camelCase (no underscores)
@@ -463,6 +464,23 @@ check_b_auth2() {
   fi
 }
 
+check_b_auth3() {
+  local file=''
+  local repo_path=''
+
+  (( ${#API_TS_TARGETS[@]} == 0 )) && return 0
+  for file in "${API_TS_TARGETS[@]}"; do
+    repo_path="$(to_repo_path "$file")"
+    case "$repo_path" in
+      apps/backend/api/files/*.get.ts) ;;
+      *) continue ;;
+    esac
+    if ! grep -qE '^[[:space:]]*(const[[:space:]]+[[:alnum:]_$]+[[:space:]]*=[[:space:]]*)?await[[:space:]]+(authorizeFileCenterRead|requireSystemAdmin)[[:space:]]*\(' "$file"; then
+      report_violation "B-AUTH3" "$repo_path:1" "File-center read endpoint must call authorizeFileCenterRead or requireSystemAdmin."
+    fi
+  done
+}
+
 check_b_r1() {
   (( ${#API_TS_TARGETS[@]} == 0 )) && return 0
   grep_rule "B-R1" "API files must not import Prisma directly." "import[[:space:]].*from[[:space:]]+['\"](~/?|/)?utils/prisma['\"]|from[[:space:]]+['\"]prisma['\"]|import[[:space:]]+prisma" "${API_TS_TARGETS[@]}"
@@ -814,6 +832,7 @@ check_b_test2
 check_b_test3
 check_b_auth1
 check_b_auth2
+check_b_auth3
 
 echo
 if (( violations > 0 )); then
