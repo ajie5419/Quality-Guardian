@@ -6,6 +6,13 @@
 - QMS 工单页隐藏新建、编辑、导入、删除、批量删除，显示「工单由履约系统维护」提示；`api/qms/work-order` 的 `index.post`/`index.put`/`import.post`/`index.delete`/`batch-delete.post` 一律 403「工单由履约系统维护，请到履约系统操作」。工单要求等子功能不变。
 - 验证：后端定向单测、全量后端 vitest、前后端类型检查、改动文件 ESLint/Prettier、`check:qms-arch`、`check:docs-drift` 通过；桌面 Web E2E 规格已按新行为改写，但本环境无 macOS container，未实际执行。上线须先备份数据库，QMS 发版后履约紧接着发版。
 
+### 2026-10-23 修复工单页运行时警告与架构菜单兼容
+
+- 为历史 `/system/architecture` 后端菜单路径映射现有 `_dev/architecture` 页面，避免动态路由降级为 404 页面。
+- 补齐工单页 `Page`、工具栏 `IconifyIcon` 显式导入和表格 `rowConfig.keyField`，并补充数值上下限的中英文校验文案。
+- 检验录入表单改为单向传递响应式表单对象，避免生产构建生成对 `const requestForm` 重新赋值的无效代码。
+- 本批只处理可由源码直接确认的问题；浏览器扩展消息、具体资源 404/401、ECharts 调度警告和 `Invalid data provider` 仍需基于修复后网络请求及调用栈复核。
+
 ### 2026-10-22 修复文件中心读取越权（QGX-01）
 
 - 文件中心列表、统计、孤立文件、详情、下载、预览和缩略图读取统一要求 `QMS:FileCenter:List` 权限；仅有登录态但无文件中心权限的用户不再能够枚举或读取文件资产。
