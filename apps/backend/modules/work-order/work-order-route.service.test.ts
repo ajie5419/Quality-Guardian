@@ -14,7 +14,6 @@ vi.mock('~/utils/prisma', () => ({
       findUnique: vi.fn(),
       update: vi.fn(),
       updateMany: vi.fn(),
-      upsert: vi.fn(),
     },
   },
 }));
@@ -525,8 +524,60 @@ describe('workOrderRouteService', () => {
   });
 
   describe('importRows', () => {
+    beforeEach(() => {
+      vi.mocked(prisma.work_orders.findUnique).mockResolvedValue(null);
+      vi.mocked(prisma.work_orders.updateMany).mockResolvedValue({ count: 1 });
+      vi.mocked(prisma.work_orders.create).mockResolvedValue({} as any);
+    });
+
+    it.each([false, true])(
+      'fails closed on a scoped write miss (deleted=%s)',
+      async (isDeleted) => {
+        const event = mockEvent();
+        event.context.dataScope = { scopeType: 'SELF', deptIds: [] };
+        vi.mocked(prisma.work_orders.findUnique).mockResolvedValueOnce({
+          version: 7,
+          isDeleted,
+        } as any);
+        vi.mocked(prisma.work_orders.updateMany).mockResolvedValueOnce({
+          count: 0,
+        });
+        const result = await WorkOrderRouteService.importRows(
+          event,
+          [{ workOrderNumber: 'WO-OTHER' }],
+          mockUserinfo(),
+        );
+        expect(prisma.work_orders.updateMany).toHaveBeenCalledWith({
+          where: {
+            AND: [
+              { workOrderNumber: 'WO-OTHER', version: 7, isDeleted },
+              { division: { in: [] } },
+            ],
+          },
+          data: expect.objectContaining({ version: { increment: 1 } }),
+        });
+        expect(result).toMatchObject({ successCount: 0, errorCount: 1 });
+        expect(prisma.work_orders.create).not.toHaveBeenCalled();
+      },
+    );
+
+    it('never overwrites a concurrent insert after a unique conflict', async () => {
+      vi.mocked(prisma.work_orders.create).mockRejectedValueOnce(
+        new Error('UNIQUE'),
+      );
+      const result = await WorkOrderRouteService.importRows(
+        mockEvent(),
+        [{ workOrderNumber: 'WO-RACE' }],
+        mockUserinfo(),
+      );
+      expect(result).toMatchObject({ successCount: 0, errorCount: 1 });
+      expect(prisma.work_orders.updateMany).not.toHaveBeenCalled();
+    });
     it('should upsert rows and return summary', async () => {
-      (prisma.work_orders.upsert as any).mockResolvedValue({});
+      vi.mocked(prisma.work_orders.findUnique).mockResolvedValueOnce({
+        version: 4,
+        isDeleted: false,
+      } as any);
 
       const result = await WorkOrderRouteService.importRows(
         mockEvent(),
@@ -537,6 +588,14 @@ describe('workOrderRouteService', () => {
         mockUserinfo(),
       );
 
+      expect(prisma.work_orders.updateMany).toHaveBeenCalledWith({
+        where: { workOrderNumber: 'WO-IMP-1', version: 4, isDeleted: false },
+        data: expect.objectContaining({
+          version: { increment: 1 },
+          quantity: 10,
+        }),
+      });
+      expect(prisma.work_orders.create).toHaveBeenCalledOnce();
       expect(result.successCount).toBe(2);
       expect(result.totalCount).toBe(2);
     });
@@ -546,7 +605,6 @@ describe('workOrderRouteService', () => {
         division: 'Vehicle OBU',
         divisionId: 'dept-vehicle',
       });
-      (prisma.work_orders.upsert as any).mockResolvedValue({});
 
       await WorkOrderRouteService.importRows(
         mockEvent(),
@@ -565,13 +623,9 @@ describe('workOrderRouteService', () => {
         expect.objectContaining({ division: 'dept-vehicle' }),
         { mode: 'legacy-import' },
       );
-      expect(prisma.work_orders.upsert).toHaveBeenCalledWith(
+      expect(prisma.work_orders.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          create: expect.objectContaining({
-            division: 'Vehicle OBU',
-            divisionId: 'dept-vehicle',
-          }),
-          update: expect.objectContaining({
+          data: expect.objectContaining({
             division: 'Vehicle OBU',
             divisionId: 'dept-vehicle',
           }),
@@ -580,7 +634,7 @@ describe('workOrderRouteService', () => {
     });
 
     it('should handle row errors gracefully', async () => {
-      (prisma.work_orders.upsert as any)
+      (prisma.work_orders.create as any)
         .mockResolvedValueOnce({})
         .mockRejectedValueOnce(new Error('DB error'));
 

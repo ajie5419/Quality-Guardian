@@ -401,6 +401,20 @@ test('work-order reader and foreign department cannot write and keep data unchan
     data: { quantity: 4, version: before.order.version },
   });
   expect([403, 404]).toContain(crossDepartment.status());
+  const foreignImport = await page.request.post(`${api}/import`, {
+    headers: { Authorization: `Bearer ${foreignToken}` },
+    data: {
+      items: [
+        { workOrderNumber: code, quantity: 88, deliveryDate: '2030-01-01' },
+      ],
+    },
+  });
+  expect(foreignImport.status()).toBe(200);
+  const importResult = await foreignImport.json();
+  expect(importResult.data).toMatchObject({
+    successCount: 0,
+    errorCount: 1,
+  });
   expect(await snapshot(code, 'after-permissions')).toEqual(before);
 });
 
@@ -494,6 +508,12 @@ test('work-order import upserts rows and export returns the scoped catalog', asy
     where: { workOrderNumber: code },
   });
   expect(Number(persistedOrder?.quantity)).toBe(6);
+  expect(persistedOrder?.version).toBe(row.version + 1);
+  const stale = await page.request.put(`${api}?id=${code}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { quantity: 99, version: row.version },
+  });
+  expect(stale.status()).toBe(409);
 
   const exported = await page.request.get(`${api}/export`, {
     headers: { Authorization: `Bearer ${token}` },
