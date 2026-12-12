@@ -193,7 +193,7 @@ pnpm run where:field <fieldName>
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
 | 成文 | 本文件（字段治理/错误码/命名/前端/影响面） | ✅ 已落地 |
-| P0-a | `@qgs/shared` 建 `ErrorCode` 枚举 | ✅ `packages/qgs-shared/src/enums/error-code.ts`（9 个 code + ERROR_UX_LEVEL 分级 + isErrorCode） |
+| P0-a | `@qgs/shared` 建 `ErrorCode` 枚举 | ✅ `packages/qgs-shared/src/enums/error-code.ts`（ERROR_UX_LEVEL 分级 + isErrorCode） |
 | P0-b | 架构门禁：BusinessError 错误码白名单 | ✅ 规则 `B-EC`（check-qms-source-rules.mjs），存量 170 处已入 baseline，新增自由字符串拦截 |
 | P0-c | 架构门禁：新增跨表 name 字段必须登记治理文件 | ✅ 规则 `B-GF`（scripts/check-governed-fields.py），增量检查：复用治理字段到未登记表 / 全新跨表字段 → 拦截 |
 | P1-a | `where:field` 影响面查询脚本 | ✅ `scripts/where-field.mjs` + `pnpm run where:field <字段>`（六层扫描） |

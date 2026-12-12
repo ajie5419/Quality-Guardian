@@ -1,3 +1,9 @@
+### 2026-12-12 整理分支并复核项目检查
+
+- 文件中心列表读权限纳入共享权限表，保持原有授权值。迁移检查拒绝无效基准和仅修改历史迁移的情况，增加按需运行的检查脚本完整性验证。
+- Web E2E 保留 Apple 容器默认入口，可显式选择本机 Docker。隔离守卫测试使用独立 Vitest 配置。增加 E2E 范围与共享错误码文档一致性测试。
+
+
 ### 2026-10-27 履约系统维护工单，写入 QMS 工单库
 
 - 新增 `POST /api/integration/fulfillment/work-orders`（新建）、`PUT …/work-orders/:workOrderNumber`（修改，禁止改工单号、已取消不可改、乐观锁 `version`）、`POST …/:workOrderNumber/cancel`（取消，幂等）与 `GET /api/integration/fulfillment/customers`（启用客户 `[{ id, name }]`）。认证复用身份桥客户端凭据头；每个写请求带 `actorUserId`，校验用户存在且未删除，审计日志记该用户并标注「来源: 履约系统」。工单号重复返回 409 `WORK_ORDER_EXISTS`（新增错误码），版本冲突 409 `OPTIMISTIC_LOCK_CONFLICT`，参数/客户/事业部/操作人无效 400，均带中文 `message`。

@@ -8,6 +8,8 @@
 
 ## 运行命令
 
+改动架构检查、迁移检查或基线时，可运行 `pnpm run check:gate-integrity --base origin/main`。该命令检查基线放宽、检查文件删除及测试数量下降，并在规则变化时用基准分支的脚本复核当前工作区。迁移静态检查仅验证已提交的差异，不能证明 SQL 已在数据库成功执行。
+
 ```bash
 rtk vitest run apps/backend                              # 后端全量（明确需要时）
 rtk vitest run apps/backend/modules/supplier/supplier.service.test.ts  # 定向

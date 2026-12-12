@@ -8,7 +8,7 @@
 
 <!-- docs:sync-start -->
 
-- 最后同步时间: 2026-12-12 10:47
+- 最后同步时间: 2026-12-12 10:52
 <!-- x-release-please-start-version -->
 - 版本: 0.30.1
 <!-- x-release-please-end -->
