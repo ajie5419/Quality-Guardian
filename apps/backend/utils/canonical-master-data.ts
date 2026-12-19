@@ -869,12 +869,6 @@ export const MasterDataGovernanceKernel = {
           `INVALID_CANONICAL_ID:${field.key}:${normalizedExplicitId}`,
         );
       }
-      const normalizedName = normalizeValue(options.name);
-      if (normalizedName && normalizedName !== canonicalName) {
-        throw new Error(
-          `CANONICAL_NAME_MISMATCH:${field.key}:${normalizedExplicitId}`,
-        );
-      }
       return normalizedExplicitId;
     }
     const normalizedName = normalizeValue(options.name);
