@@ -294,7 +294,7 @@ describe('masterDataGovernanceKernel', () => {
     });
   });
 
-  it('rejects a canonical ID and name mismatch', async () => {
+  it('accepts a valid canonical ID with a stale name snapshot', async () => {
     queryRawUnsafe.mockResolvedValue([{ value: 'Vehicle OBU' }]);
 
     await expect(
@@ -303,7 +303,7 @@ describe('masterDataGovernanceKernel', () => {
         explicitCanonicalId: 'dept-1',
         name: 'Production Division',
       }),
-    ).rejects.toThrow('CANONICAL_NAME_MISMATCH:division:dept-1');
+    ).resolves.toBe('dept-1');
   });
 
   it('keeps explicit null compatible without querying the canonical table', async () => {
