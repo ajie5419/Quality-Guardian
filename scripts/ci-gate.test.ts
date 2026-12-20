@@ -154,3 +154,81 @@ it('blocks unknown bases and real incremental violations while allowing a comple
     rmSync(cwd, { recursive: true, force: true });
   }
 }, 30_000);
+
+it('skips heavy code jobs for release-please metadata PRs but runs them for non-version package.json edits', () => {
+  const changesJob =
+    workflow.split('\n  changes:\n')[1]?.split('\n  lint:\n')[0] ?? '';
+  const detectBlock =
+    changesJob.match(/ {8}run: \|\n((?: {10}.*\n|\n)+)/)?.[1] ?? '';
+  const detectRun = detectBlock.replaceAll(/^ {10}/gm, '');
+
+  const cwd = mkdtempSync(path.join(tmpdir(), 'qg-ci-changes-'));
+  const outputFile = path.join(cwd, 'github_output');
+  const write = (file: string, text: string) => {
+    const target = path.join(cwd, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, text);
+  };
+  const git = (...args: string[]) => {
+    const result = spawnSync(
+      'git',
+      ['-c', 'core.hooksPath=/dev/null', ...args],
+      { cwd, encoding: 'utf8' },
+    );
+    expect(result.status).toBe(0);
+    return result.stdout.trim();
+  };
+  const runDetect = (base: string) => {
+    writeFileSync(outputFile, '');
+    const result = spawnSync(
+      'bash',
+      ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', detectRun],
+      {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          BASE_SHA: base,
+          EVENT_NAME: 'pull_request',
+          GITHUB_OUTPUT: outputFile,
+        },
+      },
+    );
+    expect(result.status).toBe(0);
+    return readFileSync(outputFile, 'utf8').trim();
+  };
+
+  try {
+    git('init', '--quiet');
+    git('config', 'user.name', 'CI test');
+    git('config', 'user.email', 'ci-test@example.invalid');
+    git('config', 'commit.gpgsign', 'false');
+    write('package.json', '{\n  "name": "qgs",\n  "version": "0.33.3"\n}\n');
+    write('.release-please-manifest.json', '{".": "0.33.3"}\n');
+    write('CHANGELOG.md', '# Changelog\n');
+    write('PROJECT_STATE.md', '- 版本: 0.33.3\n');
+    git('add', '.');
+    git('commit', '-qm', 'test: base');
+    const base = git('rev-parse', 'HEAD');
+
+    // Release PR: only version bump + manifest + changelog + state doc
+    write('package.json', '{\n  "name": "qgs",\n  "version": "0.33.4"\n}\n');
+    write('.release-please-manifest.json', '{".": "0.33.4"}\n');
+    write('CHANGELOG.md', '# Changelog\n## 0.33.4\n');
+    write('PROJECT_STATE.md', '- 版本: 0.33.4\n');
+    git('add', '.');
+    git('commit', '-qm', 'chore(main): release qgs 0.33.4');
+    expect(runDetect(base)).toBe('code=false');
+
+    // Non-version package.json edit must trigger full code checks
+    write(
+      'package.json',
+      '{\n  "name": "qgs",\n  "version": "0.33.4",\n  "scripts": { "build": "echo hi" }\n}\n',
+    );
+    git('add', '.');
+    git('commit', '-qm', 'chore: change script');
+    expect(runDetect(base)).toBe('code=true');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

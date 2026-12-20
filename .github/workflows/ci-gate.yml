@@ -46,16 +46,33 @@ jobs:
             exit 0
           fi
 
-          mapfile -t changed_files <<< "$changed_output"
-          echo "Changed files: ${#changed_files[@]}"
+          is_version_only_package_json() {
+            local diff_lines
+            diff_lines="$(git diff -U0 "$BASE_SHA"...HEAD -- package.json | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' || true)"
+            [[ -n "$diff_lines" ]] || return 0
+            while IFS= read -r line; do
+              if [[ ! "$line" =~ ^[+-][[:space:]]*\"version\"[[:space:]]*:[[:space:]]*\"[^\"]+\",?$ ]]; then
+                return 1
+              fi
+            done <<< "$diff_lines"
+            return 0
+          }
 
           code=false
-          for file in "${changed_files[@]}"; do
-            if [[ ! "$file" =~ \.md$ && ! "$file" =~ ^docs/ && ! "$file" =~ ^LICENSE ]]; then
-              code=true
-              break
+          file_count=0
+          while IFS= read -r file; do
+            [[ -n "$file" ]] || continue
+            file_count=$((file_count + 1))
+            if [[ "$file" =~ \.md$ || "$file" =~ ^docs/ || "$file" =~ ^LICENSE || "$file" == ".release-please-manifest.json" ]]; then
+              continue
             fi
-          done
+            if [[ "$file" == "package.json" ]] && is_version_only_package_json; then
+              continue
+            fi
+            code=true
+            break
+          done <<< "$changed_output"
+          echo "Changed files checked: $file_count"
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
   lint:
