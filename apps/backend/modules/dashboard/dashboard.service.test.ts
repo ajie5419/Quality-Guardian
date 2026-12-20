@@ -356,5 +356,48 @@ describe('dashboardService', () => {
       expect(dist).toHaveLength(2);
       expect(dist[0]).toEqual({ type: 'Minor', value: 10 });
     });
+
+    it('reuses in-flight and cached inspection stats alongside getStats', async () => {
+      (AfterSalesAPI.getStatsForDashboard as any).mockResolvedValue({
+        totalCount: 1,
+        totalLoss: 10,
+        weeklyCount: 0,
+        weeklyLoss: 0,
+      });
+      (InspectionService.getStatsForDashboard as any).mockResolvedValue({
+        issueDistribution: [{ type: 'Minor', value: 4 }],
+        totalCount: 4,
+        totalLoss: 100,
+        weeklyCount: 1,
+        weeklyLoss: 20,
+      });
+      (
+        VehicleCommissioningService.getStatsForDashboard as any
+      ).mockResolvedValue({
+        totalCount: 0,
+        totalLoss: 0,
+        weeklyCount: 0,
+        weeklyLoss: 0,
+      });
+      (WorkOrderService.getStatsForDashboard as any).mockResolvedValue({
+        recentWorkOrders: [],
+        totalCount: 1,
+        weeklyCount: 0,
+      });
+      (QualityLossService.getStatsForDashboard as any).mockResolvedValue({
+        totalLoss: 0,
+        weeklyLoss: 0,
+      });
+
+      const [, dist1] = await Promise.all([
+        DashboardService.getStats(testAccess),
+        DashboardService.getIssueDistribution(testAccess),
+      ]);
+      const dist2 = await DashboardService.getIssueDistribution(testAccess);
+
+      expect(dist1).toEqual([{ type: 'Minor', value: 4 }]);
+      expect(dist2).toEqual([{ type: 'Minor', value: 4 }]);
+      expect(InspectionService.getStatsForDashboard).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -40,7 +40,7 @@ COPY . .
 RUN NODE_OPTIONS="--max-old-space-size=2048" \
     pnpm turbo run build --filter="!./apps/*" --concurrency=1 && \
     cd apps/web-antd && \
-    NODE_OPTIONS="--max-old-space-size=3072" pnpm vite build --mode production --minify=false
+    NODE_OPTIONS="--max-old-space-size=3072" pnpm vite build --mode production
 
 FROM nginx:stable-alpine AS production
 

@@ -94,19 +94,21 @@ describe('metric refresh queue', () => {
 
   it('uses compare-and-set so concurrent workers cannot claim the same job', async () => {
     const now = new Date('2026-07-29T00:00:00.000Z');
-    prismaMock.metric_refresh_jobs.findMany.mockResolvedValue([
-      {
-        attempts: 1,
-        entityId: 'supplier-1',
-      },
-      {
-        attempts: 0,
-        entityId: 'supplier-2',
-      },
-    ]);
-    prismaMock.metric_refresh_jobs.updateMany
-      .mockResolvedValueOnce({ count: 1 })
-      .mockResolvedValueOnce({ count: 0 });
+    prismaMock.metric_refresh_jobs.findMany
+      .mockResolvedValueOnce([
+        {
+          attempts: 1,
+          entityId: 'supplier-1',
+        },
+        {
+          attempts: 0,
+          entityId: 'supplier-2',
+        },
+      ])
+      .mockResolvedValueOnce([{ attempts: 2, entityId: 'supplier-1' }]);
+    prismaMock.metric_refresh_jobs.updateMany.mockResolvedValueOnce({
+      count: 1,
+    });
 
     const jobs = await MetricRefreshQueue.claimSupplierScoreJobs({
       leaseMs: 60_000,
@@ -117,7 +119,15 @@ describe('metric refresh queue', () => {
     expect(jobs).toEqual([
       { attempts: 2, entityId: 'supplier-1', jobCount: 1 },
     ]);
-    expect(prismaMock.metric_refresh_jobs.updateMany).toHaveBeenCalledTimes(2);
+    expect(prismaMock.metric_refresh_jobs.updateMany).toHaveBeenCalledTimes(1);
+    expect(prismaMock.metric_refresh_jobs.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          entityId: { in: ['supplier-1', 'supplier-2'] },
+          metricType: 'SUPPLIER_SCORE',
+        }),
+      }),
+    );
     expect(prismaMock.metric_refresh_jobs.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         distinct: ['entityId'],
@@ -145,7 +155,7 @@ describe('metric refresh queue', () => {
     expect(prismaMock.metric_refresh_jobs.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          entityId: 'supplier-1',
+          entityId: { in: ['supplier-1'] },
           metricType: 'SUPPLIER_SCORE',
         }),
       }),
@@ -277,7 +287,7 @@ describe('metric refresh queue', () => {
     expect(prismaMock.metric_refresh_jobs.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          entityId: 'welder-1',
+          entityId: { in: ['welder-1'] },
           metricType: 'WELDER_SCORE',
         }),
       }),

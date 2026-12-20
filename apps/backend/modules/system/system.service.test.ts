@@ -2,7 +2,10 @@ import { exec } from 'node:child_process';
 import os from 'node:os';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SystemService } from '~/modules/system/system.service';
+import {
+  clearSystemSettingsCache,
+  SystemService,
+} from '~/modules/system/system.service';
 import prisma from '~/utils/prisma';
 
 // Mock os, child_process and prisma
@@ -52,6 +55,7 @@ vi.mock('~/utils/prisma', () => ({
     $queryRawUnsafe: vi.fn(),
     system_settings: {
       findUnique: vi.fn(),
+      upsert: vi.fn(),
     },
   },
 }));
@@ -59,6 +63,7 @@ vi.mock('~/utils/prisma', () => ({
 describe('systemService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearSystemSettingsCache();
     // Default os mocks
     (os.platform as any).mockReturnValue('darwin');
     (os.totalmem as any).mockReturnValue(16 * 1024 * 1024 * 1024);
@@ -201,9 +206,32 @@ describe('systemService', () => {
       await expect(
         SystemService.isIncomingMaterialFreeInputEnabled(),
       ).resolves.toBe(false);
+      clearSystemSettingsCache();
       await expect(
         SystemService.isIncomingMaterialFreeInputEnabled(),
       ).resolves.toBe(true);
+    });
+  });
+
+  describe('getSettingValue cache', () => {
+    it('caches setting reads and invalidates on saveSettingValue', async () => {
+      (prisma.system_settings.findUnique as any)
+        .mockResolvedValueOnce({ value: 'v1' })
+        .mockResolvedValueOnce({ value: 'v2' });
+
+      await expect(SystemService.getSettingValue('TEST_KEY')).resolves.toBe(
+        'v1',
+      );
+      await expect(SystemService.getSettingValue('TEST_KEY')).resolves.toBe(
+        'v1',
+      );
+      expect(prisma.system_settings.findUnique).toHaveBeenCalledTimes(1);
+
+      await SystemService.saveSettingValue({ key: 'TEST_KEY', value: 'v2' });
+      await expect(SystemService.getSettingValue('TEST_KEY')).resolves.toBe(
+        'v2',
+      );
+      expect(prisma.system_settings.findUnique).toHaveBeenCalledTimes(2);
     });
   });
 });

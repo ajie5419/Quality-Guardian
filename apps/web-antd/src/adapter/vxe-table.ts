@@ -12,9 +12,7 @@ import {
 } from '@vben/plugins/vxe-table';
 
 import { Button, Image, Tooltip } from 'ant-design-vue';
-import ExcelJS from 'exceljs';
 import { VXETable } from 'vxe-table';
-import VXETablePluginExportXLSX from 'vxe-table-plugin-export-xlsx';
 
 import { useVbenForm } from './form';
 
@@ -22,8 +20,93 @@ import { useVbenForm } from './form';
 import 'vxe-pc-ui/lib/style.css';
 import 'vxe-table/lib/style.css';
 
-// Enable xlsx export support for vxe-table export panel.
-VXETable.use(VXETablePluginExportXLSX, { ExcelJS });
+let xlsxPluginLoaded = false;
+let xlsxPluginLoading: null | Promise<void> = null;
+
+function resolveExportXlsxPlugin(pluginModule: Record<string, unknown>) {
+  const defaultExport =
+    typeof pluginModule.default === 'object' && pluginModule.default !== null
+      ? (pluginModule.default as Record<string, unknown>)
+      : undefined;
+  const candidates = [
+    pluginModule.VXETablePluginExportXLSX,
+    defaultExport,
+    defaultExport?.VXETablePluginExportXLSX,
+    defaultExport?.default,
+    pluginModule,
+  ];
+  return candidates.find(
+    (candidate): candidate is { install: (...args: unknown[]) => unknown } =>
+      typeof candidate === 'object' &&
+      candidate !== null &&
+      'install' in candidate &&
+      typeof candidate.install === 'function',
+  );
+}
+
+async function ensureXlsxExportPlugin() {
+  if (xlsxPluginLoaded) return;
+  if (xlsxPluginLoading === null) {
+    xlsxPluginLoading = Promise.all([
+      import('exceljs'),
+      import('vxe-table-plugin-export-xlsx'),
+    ])
+      .then(([exceljsModule, pluginModule]) => {
+        const ExcelJS = exceljsModule.default ?? exceljsModule;
+        const plugin = resolveExportXlsxPlugin(
+          pluginModule as Record<string, unknown>,
+        );
+        if (plugin) {
+          VXETable.use(plugin, { ExcelJS });
+          xlsxPluginLoaded = true;
+        }
+      })
+      .finally(() => {
+        xlsxPluginLoading = null;
+      });
+  }
+  return xlsxPluginLoading;
+}
+
+// Defer loading ExcelJS (~1MB) until a user actually exports/imports xlsx.
+VXETable.setConfig({
+  table: {
+    exportConfig: {
+      _typeMaps: { xlsx: 1 },
+    },
+    importConfig: {
+      _typeMaps: { xlsx: 1 },
+    },
+  } as Record<string, unknown>,
+});
+VXETable.interceptor.mixin({
+  'event.export': (params: {
+    $table?: { exportData?: (opts: unknown) => Promise<unknown> };
+    options?: { type?: string };
+  }) => {
+    if (params.options?.type !== 'xlsx' || xlsxPluginLoaded) return;
+    void ensureXlsxExportPlugin().then(() =>
+      params.$table?.exportData?.(params.options),
+    );
+    return false;
+  },
+  'event.import': (params: {
+    $table?: {
+      importByFile?: (file: File, opts: unknown) => Promise<unknown>;
+    };
+    file?: File;
+    options?: { type?: string };
+  }) => {
+    if (params.options?.type !== 'xlsx' || xlsxPluginLoaded) return;
+    if (params.file) {
+      const file = params.file;
+      void ensureXlsxExportPlugin().then(() =>
+        params.$table?.importByFile?.(file, params.options),
+      );
+    }
+    return false;
+  },
+});
 
 // ---------------------------------------------------------
 // 临时移除: VXETable.mixin 导致生产环境报错，回退到原生导出

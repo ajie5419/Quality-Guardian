@@ -99,6 +99,101 @@ function eligibleWhere(now: Date): Prisma.quality_loss_index_jobsWhereInput {
   };
 }
 
+function buildClaimedJob(
+  source: QualityLossIndexSource,
+  sourcePk: string,
+  attempts: number,
+  jobCount: number,
+): ClaimedQualityLossIndexJob {
+  return {
+    attempts,
+    jobCount,
+    source,
+    sourceContext: {
+      actor: 'SYSTEM',
+      authorizationEvidence: 'queue-job-claim',
+      retryMetadata: { attempt: attempts },
+      source: { id: sourcePk, model: source },
+      traceId: `${source}:${sourcePk}`,
+    },
+    sourcePk,
+  };
+}
+
+async function claimSourceGroup(params: {
+  candidates: Array<{
+    attempts: number;
+    source: QualityLossIndexSource;
+    sourcePk: string;
+  }>;
+  leaseUntil: Date;
+  now: Date;
+  source: QualityLossIndexSource;
+  workerId: string;
+}): Promise<ClaimedQualityLossIndexJob[]> {
+  const { candidates, leaseUntil, now, source, workerId } = params;
+  const sourcePks = candidates.map((candidate) => candidate.sourcePk);
+  const result = await prisma.quality_loss_index_jobs.updateMany({
+    where: {
+      ...eligibleWhere(now),
+      source,
+      sourcePk: { in: sourcePks },
+    },
+    data: {
+      attempts: { increment: 1 },
+      leaseOwner: workerId,
+      leaseUntil,
+      status: quality_loss_index_job_status.PROCESSING,
+    },
+  });
+  if (result.count === 0) return [];
+  if (candidates.length === 1) {
+    return [
+      buildClaimedJob(
+        source,
+        candidates[0].sourcePk,
+        candidates[0].attempts + 1,
+        result.count,
+      ),
+    ];
+  }
+
+  const ownedRows = await prisma.quality_loss_index_jobs.findMany({
+    where: {
+      leaseOwner: workerId,
+      source,
+      sourcePk: { in: sourcePks },
+      status: quality_loss_index_job_status.PROCESSING,
+    },
+    select: { attempts: true, sourcePk: true },
+  });
+  const byPk = new Map<string, { attempts: number; jobCount: number }>();
+  for (const row of ownedRows) {
+    const existing = byPk.get(row.sourcePk);
+    if (existing) {
+      existing.jobCount += 1;
+      existing.attempts = Math.max(existing.attempts, row.attempts);
+    } else {
+      byPk.set(row.sourcePk, { attempts: row.attempts, jobCount: 1 });
+    }
+  }
+  const claimed: ClaimedQualityLossIndexJob[] = [];
+  for (const candidate of candidates) {
+    const stats = byPk.get(candidate.sourcePk);
+    if (stats) {
+      claimed.push(
+        buildClaimedJob(
+          source,
+          candidate.sourcePk,
+          stats.attempts,
+          stats.jobCount,
+        ),
+      );
+    }
+  }
+  return claimed;
+}
+
 export const QualityLossIndexQueue = {
   async enqueue(
     client: QualityLossIndexQueueClient,
@@ -129,56 +224,56 @@ export const QualityLossIndexQueue = {
       take: options.limit ?? DEFAULT_BATCH_SIZE,
       select: { attempts: true, source: true, sourcePk: true },
     });
+    if (candidates.length === 0) return [];
+
+    const bySource = new Map<
+      QualityLossIndexSource,
+      Array<{
+        attempts: number;
+        source: QualityLossIndexSource;
+        sourcePk: string;
+      }>
+    >();
+    for (const candidate of candidates) {
+      const list = bySource.get(candidate.source) ?? [];
+      list.push(candidate);
+      bySource.set(candidate.source, list);
+    }
 
     const claimed: ClaimedQualityLossIndexJob[] = [];
-    for (const candidate of candidates) {
-      const result = await prisma.quality_loss_index_jobs.updateMany({
-        where: {
-          ...eligibleWhere(now),
-          source: candidate.source,
-          sourcePk: candidate.sourcePk,
-        },
-        data: {
-          attempts: { increment: 1 },
-          leaseOwner: options.workerId,
-          leaseUntil,
-          status: quality_loss_index_job_status.PROCESSING,
-        },
+    for (const [source, group] of bySource) {
+      const groupClaimed = await claimSourceGroup({
+        candidates: group,
+        leaseUntil,
+        now,
+        source,
+        workerId: options.workerId,
       });
-      if (result.count > 0) {
-        claimed.push({
-          attempts: candidate.attempts + 1,
-          jobCount: result.count,
-          source: candidate.source,
-          sourcePk: candidate.sourcePk,
-          sourceContext: {
-            actor: 'SYSTEM',
-            authorizationEvidence: 'queue-job-claim',
-            retryMetadata: { attempt: candidate.attempts + 1 },
-            source: {
-              id: candidate.sourcePk,
-              model: candidate.source,
-            },
-            traceId: `${candidate.source}:${candidate.sourcePk}`,
-          },
-        });
-      }
+      claimed.push(...groupClaimed);
     }
     return claimed;
   },
 
   async complete(jobs: QualityLossIndexJobKey[], workerId: string) {
-    let completed = 0;
+    const bySource = new Map<QualityLossIndexSource, string[]>();
     for (const job of normalizedKeys(jobs)) {
+      const pks = bySource.get(job.source) ?? [];
+      pks.push(job.sourcePk);
+      bySource.set(job.source, pks);
+    }
+
+    let completed = 0;
+    const completedAt = new Date();
+    for (const [source, sourcePks] of bySource) {
       const result = await prisma.quality_loss_index_jobs.updateMany({
         where: {
           leaseOwner: workerId,
-          source: job.source,
-          sourcePk: job.sourcePk,
+          source,
+          sourcePk: { in: sourcePks },
           status: quality_loss_index_job_status.PROCESSING,
         },
         data: {
-          completedAt: new Date(),
+          completedAt,
           lastError: null,
           leaseOwner: null,
           leaseUntil: null,

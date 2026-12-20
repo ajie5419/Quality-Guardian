@@ -56,6 +56,111 @@ function errorMessage(error: unknown) {
   return String(error);
 }
 
+async function claimMetricRefreshJobs(
+  metricType: metric_refresh_type,
+  options: ClaimOptions,
+): Promise<ClaimedMetricRefreshJob[]> {
+  const now = options.now ?? new Date();
+  const leaseUntil = new Date(
+    now.getTime() + (options.leaseMs ?? DEFAULT_LEASE_MS),
+  );
+  const candidateWhere: Prisma.metric_refresh_jobsWhereInput = {
+    isDeleted: false,
+    metricType,
+    OR: [
+      {
+        availableAt: { lte: now },
+        status: {
+          in: [metric_refresh_status.PENDING, metric_refresh_status.FAILED],
+        },
+      },
+      {
+        leaseUntil: { lte: now },
+        status: metric_refresh_status.PROCESSING,
+      },
+    ],
+  };
+  const candidates = await prisma.metric_refresh_jobs.findMany({
+    distinct: ['entityId'],
+    where: candidateWhere,
+    orderBy: [{ availableAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+    take: options.limit ?? DEFAULT_BATCH_SIZE,
+    select: { attempts: true, entityId: true },
+  });
+  if (candidates.length === 0) return [];
+
+  const candidateIds = candidates.map((candidate) => candidate.entityId);
+  const result = await prisma.metric_refresh_jobs.updateMany({
+    where: {
+      ...candidateWhere,
+      entityId: { in: candidateIds },
+    },
+    data: {
+      attempts: { increment: 1 },
+      leaseOwner: options.workerId,
+      leaseUntil,
+      status: metric_refresh_status.PROCESSING,
+    },
+  });
+  if (result.count === 0) return [];
+  if (candidates.length === 1) {
+    return [
+      {
+        attempts: candidates[0].attempts + 1,
+        entityId: candidates[0].entityId,
+        jobCount: result.count,
+      },
+    ];
+  }
+
+  return collectClaimedMetricJobs(
+    metricType,
+    candidateIds,
+    options.workerId,
+    candidates,
+  );
+}
+
+async function collectClaimedMetricJobs(
+  metricType: metric_refresh_type,
+  candidateIds: string[],
+  workerId: string,
+  candidates: Array<{ attempts: number; entityId: string }>,
+): Promise<ClaimedMetricRefreshJob[]> {
+  const ownedRows = await prisma.metric_refresh_jobs.findMany({
+    where: {
+      entityId: { in: candidateIds },
+      isDeleted: false,
+      leaseOwner: workerId,
+      metricType,
+      status: metric_refresh_status.PROCESSING,
+    },
+    select: { attempts: true, entityId: true },
+  });
+  const byEntity = new Map<string, { attempts: number; jobCount: number }>();
+  for (const row of ownedRows) {
+    const existing = byEntity.get(row.entityId);
+    if (existing) {
+      existing.jobCount += 1;
+      existing.attempts = Math.max(existing.attempts, row.attempts);
+    } else {
+      byEntity.set(row.entityId, { attempts: row.attempts, jobCount: 1 });
+    }
+  }
+  const claimed: ClaimedMetricRefreshJob[] = [];
+  for (const candidate of candidates) {
+    const stats = byEntity.get(candidate.entityId);
+    if (stats) {
+      claimed.push({
+        attempts: stats.attempts,
+        entityId: candidate.entityId,
+        jobCount: stats.jobCount,
+      });
+    }
+  }
+  return claimed;
+}
+
 export const MetricRefreshQueue = {
   async enqueueWelderScores(
     client: MetricRefreshClient,
@@ -78,62 +183,7 @@ export const MetricRefreshQueue = {
   async claimWelderScoreJobs(
     options: ClaimOptions,
   ): Promise<ClaimedMetricRefreshJob[]> {
-    const now = options.now ?? new Date();
-    const leaseUntil = new Date(
-      now.getTime() + (options.leaseMs ?? DEFAULT_LEASE_MS),
-    );
-    const candidateWhere: Prisma.metric_refresh_jobsWhereInput = {
-      isDeleted: false,
-      metricType: metric_refresh_type.WELDER_SCORE,
-      OR: [
-        {
-          availableAt: { lte: now },
-          status: {
-            in: [metric_refresh_status.PENDING, metric_refresh_status.FAILED],
-          },
-        },
-        {
-          leaseUntil: { lte: now },
-          status: metric_refresh_status.PROCESSING,
-        },
-      ],
-    };
-    const candidates = await prisma.metric_refresh_jobs.findMany({
-      distinct: ['entityId'],
-      where: candidateWhere,
-      orderBy: [{ availableAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      take: options.limit ?? DEFAULT_BATCH_SIZE,
-      select: {
-        attempts: true,
-        entityId: true,
-      },
-    });
-
-    const claimed: ClaimedMetricRefreshJob[] = [];
-    for (const candidate of candidates) {
-      // A metric job is a durable change signal. Claim every available signal
-      // for the same welder so one score refresh absorbs all prior writes.
-      const result = await prisma.metric_refresh_jobs.updateMany({
-        where: {
-          ...candidateWhere,
-          entityId: candidate.entityId,
-        },
-        data: {
-          attempts: { increment: 1 },
-          leaseOwner: options.workerId,
-          leaseUntil,
-          status: metric_refresh_status.PROCESSING,
-        },
-      });
-      if (result.count > 0) {
-        claimed.push({
-          attempts: candidate.attempts + 1,
-          entityId: candidate.entityId,
-          jobCount: result.count,
-        });
-      }
-    }
-    return claimed;
+    return claimMetricRefreshJobs(metric_refresh_type.WELDER_SCORE, options);
   },
 
   async completeWelderScoreJobs(entityIds: string[], workerId: string) {
@@ -270,62 +320,7 @@ export const MetricRefreshQueue = {
   async claimSupplierScoreJobs(
     options: ClaimOptions,
   ): Promise<ClaimedMetricRefreshJob[]> {
-    const now = options.now ?? new Date();
-    const leaseUntil = new Date(
-      now.getTime() + (options.leaseMs ?? DEFAULT_LEASE_MS),
-    );
-    const candidateWhere: Prisma.metric_refresh_jobsWhereInput = {
-      isDeleted: false,
-      metricType: metric_refresh_type.SUPPLIER_SCORE,
-      OR: [
-        {
-          availableAt: { lte: now },
-          status: {
-            in: [metric_refresh_status.PENDING, metric_refresh_status.FAILED],
-          },
-        },
-        {
-          leaseUntil: { lte: now },
-          status: metric_refresh_status.PROCESSING,
-        },
-      ],
-    };
-    const candidates = await prisma.metric_refresh_jobs.findMany({
-      distinct: ['entityId'],
-      where: candidateWhere,
-      orderBy: [{ availableAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
-      take: options.limit ?? DEFAULT_BATCH_SIZE,
-      select: {
-        attempts: true,
-        entityId: true,
-      },
-    });
-
-    const claimed: ClaimedMetricRefreshJob[] = [];
-    for (const candidate of candidates) {
-      // A metric job is a durable change signal. Claim every available signal
-      // for the same supplier so one snapshot refresh absorbs all prior writes.
-      const result = await prisma.metric_refresh_jobs.updateMany({
-        where: {
-          ...candidateWhere,
-          entityId: candidate.entityId,
-        },
-        data: {
-          attempts: { increment: 1 },
-          leaseOwner: options.workerId,
-          leaseUntil,
-          status: metric_refresh_status.PROCESSING,
-        },
-      });
-      if (result.count > 0) {
-        claimed.push({
-          attempts: candidate.attempts + 1,
-          entityId: candidate.entityId,
-          jobCount: result.count,
-        });
-      }
-    }
-    return claimed;
+    return claimMetricRefreshJobs(metric_refresh_type.SUPPLIER_SCORE, options);
   },
 
   async completeSupplierScoreJobs(entityIds: string[], workerId: string) {
