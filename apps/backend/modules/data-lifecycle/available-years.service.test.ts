@@ -16,6 +16,17 @@ describe('available years service', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearAvailableYearsCache();
+    vi.useRealTimers();
+  });
+
+  it('includes the current year even when no source has a record yet', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2027-01-01T00:05:00+08:00'));
+    vi.mocked(prisma.$queryRawUnsafe).mockResolvedValue([]);
+
+    const years = await getAvailableYears(['work-order']);
+
+    expect(years).toEqual([2027]);
   });
 
   it('merges distinct years from all sources in descending order', async () => {

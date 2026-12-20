@@ -3,6 +3,14 @@ import prisma from '~/utils/prisma';
 
 const logger = createModuleLogger('AvailableYears');
 
+const getCurrentBusinessYear = () =>
+  Number(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+    }).format(new Date()),
+  );
+
 export interface YearSource {
   /** 业务范围标识（前端 hook 与统计接口共用） */
   scope: string;
@@ -77,7 +85,10 @@ export async function getAvailableYears(
     }),
   );
 
-  const years = [...new Set(yearSets.flat())].sort((a, b) => b - a);
+  // Keep the current year selectable before the first record of that year is created.
+  const years = [
+    ...new Set([getCurrentBusinessYear(), ...yearSets.flat()]),
+  ].sort((a, b) => b - a);
   cache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, years });
   return years;
 }

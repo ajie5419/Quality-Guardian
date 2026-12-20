@@ -522,14 +522,30 @@ function normalizeInspectionRequestWorkOrderNumbers(
   return [...new Set(fallback ? [fallback, ...numbers] : numbers)];
 }
 
+export function getInspectionRequestBusinessDatePart(now = new Date()): string {
+  // Request numbers follow the business calendar in Shanghai. UTC formatting
+  // would keep using the previous date during the first eight hours of a day.
+  const dateParts = new Intl.DateTimeFormat('en-US', {
+    day: '2-digit',
+    month: '2-digit',
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+  }).formatToParts(now);
+  const datePart = [
+    dateParts.find((part) => part.type === 'year')?.value,
+    dateParts.find((part) => part.type === 'month')?.value,
+    dateParts.find((part) => part.type === 'day')?.value,
+  ].join('');
+  return datePart;
+}
+
 export function buildInspectionRequestNo(params: {
   count: number;
   now?: Date;
 }): string {
-  const datePart = (params.now ?? new Date())
-    .toISOString()
-    .slice(0, 10)
-    .replaceAll('-', '');
+  const datePart = getInspectionRequestBusinessDatePart(
+    params.now ?? new Date(),
+  );
   return `IR-${datePart}-${String(params.count + 1).padStart(4, '0')}`;
 }
 
