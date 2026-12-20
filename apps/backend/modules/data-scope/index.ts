@@ -3,7 +3,7 @@ export type {
   AnalyticsAccessContext,
   AnalyticsUser,
 } from './analytics-access-context';
-export { DataScopeService } from './data-scope.service';
+export { clearDataScopeCache, DataScopeService } from './data-scope.service';
 export type { ResolvedDataScope } from './data-scope.service';
 export {
   assertScopedWriteAffected,

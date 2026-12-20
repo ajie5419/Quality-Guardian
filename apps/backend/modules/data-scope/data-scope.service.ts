@@ -39,11 +39,43 @@ function toStringArray(raw: null | string) {
   }
 }
 
-async function getUserRoleIds(userId: string) {
-  const user = await prisma.users.findFirst({
-    where: { id: userId, isDeleted: false },
-    select: { roleId: true },
+const DATA_SCOPE_TTL_MS = 60_000;
+const scopeCache = new Map<
+  string,
+  { expiresAt: number; value: { deptIds: string[]; scopeType: DataScopeType } }
+>();
+
+export function clearDataScopeCache() {
+  scopeCache.clear();
+}
+
+function getCachedScope(cacheKey: string) {
+  const cached = scopeCache.get(cacheKey);
+  if (!cached) return null;
+  if (cached.expiresAt <= Date.now()) {
+    scopeCache.delete(cacheKey);
+    return null;
+  }
+  return {
+    deptIds: [...cached.value.deptIds],
+    scopeType: cached.value.scopeType,
+  };
+}
+
+function setCachedScope(
+  cacheKey: string,
+  value: { deptIds: string[]; scopeType: DataScopeType },
+) {
+  scopeCache.set(cacheKey, {
+    expiresAt: Date.now() + DATA_SCOPE_TTL_MS,
+    value: {
+      deptIds: [...value.deptIds],
+      scopeType: value.scopeType,
+    },
   });
+}
+
+async function getUserRoleIds(userId: string, user: null | { roleId: string }) {
   if (!user) return [] as string[];
 
   const v2Links = await prisma.rbac_user_roles.findMany({
@@ -55,20 +87,16 @@ async function getUserRoleIds(userId: string) {
   return roleIds.length > 0 ? roleIds : [user.roleId];
 }
 
-async function resolveScope(
+async function computeScope(
   userId: string,
   module: string,
 ): Promise<{ deptIds: string[]; scopeType: DataScopeType }> {
-  if (!isDataScopeV2Enabled()) {
-    return { scopeType: 'ALL', deptIds: [] };
-  }
-
   const user = await prisma.users.findFirst({
     where: { id: userId, isDeleted: false },
-    select: { department: true },
+    select: { department: true, roleId: true },
   });
 
-  const roleIds = await getUserRoleIds(userId);
+  const roleIds = await getUserRoleIds(userId, user);
   if (roleIds.length === 0) {
     return user?.department
       ? { scopeType: 'DEPT', deptIds: [user.department] }
@@ -100,6 +128,23 @@ async function resolveScope(
   }
 
   return { scopeType: 'SELF', deptIds: [] };
+}
+
+async function resolveScope(
+  userId: string,
+  module: string,
+): Promise<{ deptIds: string[]; scopeType: DataScopeType }> {
+  if (!isDataScopeV2Enabled()) {
+    return { scopeType: 'ALL', deptIds: [] };
+  }
+
+  const cacheKey = `${userId}:${module}`;
+  const cached = getCachedScope(cacheKey);
+  if (cached) return cached;
+
+  const resolved = await computeScope(userId, module);
+  setCachedScope(cacheKey, resolved);
+  return resolved;
 }
 
 function buildFieldFilter(

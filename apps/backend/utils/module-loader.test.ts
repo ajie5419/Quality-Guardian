@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import prisma from '~/utils/prisma';
 import { redis } from '~/utils/redis';
 
-import { ensureModuleMenus } from './module-loader';
+import { ensureModuleMenus, resetModuleMenuSyncState } from './module-loader';
 
 vi.mock('~/utils/prisma', () => ({
   default: {
@@ -28,6 +28,7 @@ vi.mock('@paralleldrive/cuid2', () => ({
 describe('module-loader menu synchronization', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetModuleMenuSyncState();
     vi.mocked(prisma.menus.findFirst).mockResolvedValue({
       id: 'root',
     } as never);
@@ -72,6 +73,7 @@ describe('module-loader menu synchronization', () => {
     await ensureModuleMenus();
     const serialCreates = vi.mocked(prisma.menus.create).mock.calls.length;
     vi.clearAllMocks();
+    resetModuleMenuSyncState();
     await Promise.all([
       ensureModuleMenus(),
       ensureModuleMenus(),
@@ -79,6 +81,19 @@ describe('module-loader menu synchronization', () => {
     ]);
     expect(prisma.menus.create).toHaveBeenCalledTimes(serialCreates);
     expect(redis.delByPattern).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips redundant database queries after initial synchronization succeeds', async () => {
+    await ensureModuleMenus();
+    vi.clearAllMocks();
+
+    await ensureModuleMenus();
+    await ensureModuleMenus();
+
+    expect(prisma.menus.findFirst).not.toHaveBeenCalled();
+    expect(prisma.menus.findMany).not.toHaveBeenCalled();
+    expect(prisma.menus.create).not.toHaveBeenCalled();
+    expect(prisma.menus.update).not.toHaveBeenCalled();
   });
 
   it('releases a failed initialization so a later request can recover', async () => {

@@ -315,17 +315,29 @@ async function ensureMenu(declaration: ModuleMenuDeclaration) {
 }
 
 let menuSynchronization: null | Promise<void> = null;
+let menuSynchronized = false;
+
+export function resetModuleMenuSyncState() {
+  menuSynchronization = null;
+  menuSynchronized = false;
+}
 
 /**
  * Login codes and menu requests can arrive together on a fresh database.
- * Share one initialization in this server process to avoid duplicate inserts.
+ * Share one initialization in this server process to avoid duplicate inserts,
+ * and skip redundant database scans once synchronized in this process.
  * Other server processes still require database-level conflict handling.
  */
 export async function ensureModuleMenus() {
+  if (menuSynchronized) return;
   if (menuSynchronization === null) {
-    menuSynchronization = synchronizeModuleMenus().finally(() => {
-      menuSynchronization = null;
-    });
+    menuSynchronization = synchronizeModuleMenus()
+      .then(() => {
+        menuSynchronized = true;
+      })
+      .finally(() => {
+        menuSynchronization = null;
+      });
   }
   return menuSynchronization;
 }

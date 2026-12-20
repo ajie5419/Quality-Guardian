@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DataScopeService } from '~/modules/data-scope/data-scope.service';
+import {
+  clearDataScopeCache,
+  DataScopeService,
+} from '~/modules/data-scope/data-scope.service';
 import prisma from '~/utils/prisma';
 
 vi.mock('~/modules/rbac/rbac-config', () => ({
@@ -26,6 +29,7 @@ vi.mock('~/utils/prisma', () => ({
 describe('dataScopeService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearDataScopeCache();
     (prisma.departments.findMany as any).mockResolvedValue([]);
     (prisma.users.findFirst as any).mockResolvedValue({
       department: 'dept-a',
@@ -76,6 +80,7 @@ describe('dataScopeService', () => {
       DataScopeService.getScopeForModule('u1', 'inspection'),
     ).resolves.toEqual({ deptIds: ['dept-a'], scopeType: 'DEPT' });
 
+    clearDataScopeCache();
     (prisma.users.findFirst as any).mockResolvedValueOnce({
       department: '',
       roleId: 'role-1',
@@ -85,6 +90,21 @@ describe('dataScopeService', () => {
     await expect(
       DataScopeService.getScopeForModule('u1', 'inspection'),
     ).resolves.toEqual({ deptIds: [], scopeType: 'SELF' });
+  });
+
+  it('queries users only once per miss and caches resolved scope per user and module', async () => {
+    (prisma.data_permission_policies.findMany as any).mockResolvedValue([
+      { scopeType: 'DEPT', deptIds: '["dept-a"]' },
+    ]);
+
+    const first = await DataScopeService.getScopeForModule('u1', 'inspection');
+    const second = await DataScopeService.getScopeForModule('u1', 'inspection');
+
+    expect(first).toEqual({ deptIds: ['dept-a'], scopeType: 'DEPT' });
+    expect(second).toEqual({ deptIds: ['dept-a'], scopeType: 'DEPT' });
+    expect(prisma.users.findFirst).toHaveBeenCalledTimes(1);
+    expect(prisma.rbac_user_roles.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.data_permission_policies.findMany).toHaveBeenCalledTimes(1);
   });
 
   it('returns department ids and names as unique data-scope candidates', async () => {

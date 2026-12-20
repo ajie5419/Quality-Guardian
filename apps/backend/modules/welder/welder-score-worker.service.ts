@@ -27,14 +27,14 @@ let running: null | Promise<{ batches: number; processed: number }> = null;
 async function refreshClaimedJobs(
   jobs: Array<{ entityId: string }>,
 ): Promise<number> {
-  let processed = 0;
-  for (const job of jobs) {
-    await (job.entityId === ALL_WELDERS_SENTINEL
-      ? WelderScoreRefreshService.refreshAll()
-      : WelderScoreRefreshService.refreshByWelderIds([job.entityId]));
-    processed += 1;
+  if (jobs.length === 0) return 0;
+  if (jobs.some((job) => job.entityId === ALL_WELDERS_SENTINEL)) {
+    await WelderScoreRefreshService.refreshAll();
+    return jobs.length;
   }
-  return processed;
+  const welderIds = [...new Set(jobs.map((job) => job.entityId))];
+  await WelderScoreRefreshService.refreshByWelderIds(welderIds);
+  return jobs.length;
 }
 
 async function drain(options: DrainOptions = {}) {

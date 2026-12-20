@@ -52,6 +52,7 @@ describe('welder score worker', () => {
     vi.mocked(MetricRefreshQueue.claimWelderScoreJobs)
       .mockReset()
       .mockResolvedValueOnce([
+        { attempts: 1, entityId: 'welder-1', jobCount: 1 },
         { attempts: 1, entityId: '__ALL__', jobCount: 1 },
       ])
       .mockResolvedValueOnce([]);
@@ -60,6 +61,28 @@ describe('welder score worker', () => {
 
     expect(WelderScoreRefreshService.refreshAll).toHaveBeenCalledTimes(1);
     expect(WelderScoreRefreshService.refreshByWelderIds).not.toHaveBeenCalled();
+  });
+
+  it('batches multiple claimed welder ids into a single refreshByWelderIds call', async () => {
+    vi.mocked(MetricRefreshQueue.claimWelderScoreJobs)
+      .mockReset()
+      .mockResolvedValueOnce([
+        { attempts: 1, entityId: 'welder-1', jobCount: 2 },
+        { attempts: 1, entityId: 'welder-2', jobCount: 1 },
+        { attempts: 1, entityId: 'welder-3', jobCount: 3 },
+      ])
+      .mockResolvedValueOnce([]);
+
+    await WelderScoreWorkerService.drain({ workerId: 'worker-test' });
+
+    expect(WelderScoreRefreshService.refreshByWelderIds).toHaveBeenCalledTimes(
+      1,
+    );
+    expect(WelderScoreRefreshService.refreshByWelderIds).toHaveBeenCalledWith([
+      'welder-1',
+      'welder-2',
+      'welder-3',
+    ]);
   });
 
   it('persists failures before propagating them to the caller', async () => {

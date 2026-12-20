@@ -2,12 +2,32 @@ import prisma from '~/utils/prisma';
 
 import { SystemMonitoringService } from './system-monitoring.service';
 
+const SETTING_VALUE_TTL_MS = 60_000;
+const settingValueCache = new Map<
+  string,
+  { expiresAt: number; value: null | string }
+>();
+
+export function clearSystemSettingsCache() {
+  settingValueCache.clear();
+}
+
 export const SystemService = {
   async getSettingValue(key: string) {
+    const cached = settingValueCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+
     const setting = await prisma.system_settings.findUnique({
       where: { key },
     });
-    return setting?.value || null;
+    const value = setting?.value || null;
+    settingValueCache.set(key, {
+      expiresAt: Date.now() + SETTING_VALUE_TTL_MS,
+      value,
+    });
+    return value;
   },
 
   async saveSettingValue(params: {
@@ -24,6 +44,7 @@ export const SystemService = {
         description: params.description,
       },
     });
+    settingValueCache.delete(params.key);
   },
 
   getDefaultAiConfig() {
@@ -96,6 +117,7 @@ export const SystemService = {
         updatedAt: new Date(),
       },
     });
+    settingValueCache.delete('AI_CONFIGURATION');
   },
   async getServerMetrics() {
     return SystemMonitoringService.getServerMetrics();

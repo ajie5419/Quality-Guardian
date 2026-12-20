@@ -77,7 +77,7 @@ describe('quality loss index queue', () => {
         }),
         where: expect.objectContaining({
           source: 'EXTERNAL',
-          sourcePk: 'as-1',
+          sourcePk: { in: ['as-1'] },
         }),
       }),
     );

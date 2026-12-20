@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 
 import { createId } from '@paralleldrive/cuid2';
 import { z } from 'zod';
+import { clearDataScopeCache } from '~/modules/data-scope';
 import {
   isRbacReadV2Enabled,
   isRbacSuperMergeAllCodesEnabled,
@@ -29,9 +30,15 @@ const permissionCodesCache = new Map<
   string,
   { codes: string[]; expiresAt: number }
 >();
+const userRolesCache = new Map<
+  string,
+  { expiresAt: number; roles: Array<Prisma.rolesGetPayload<object>> }
+>();
 
 export function clearPermissionCodesCache() {
   permissionCodesCache.clear();
+  userRolesCache.clear();
+  clearDataScopeCache();
 }
 const roleInputFields = {
   description: z.string().trim().max(191).optional(),
@@ -273,6 +280,7 @@ export const RbacRoleService = {
       }
     });
     await redis.delByPattern('qms:menu:*');
+    clearPermissionCodesCache();
   },
 
   async softDeleteRole(id: string) {
@@ -285,28 +293,36 @@ export const RbacRoleService = {
   },
 
   async getUserRoles(userId: string) {
+    const key = String(userId);
+    const cached = userRolesCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.roles;
+
     const dbUser = await prisma.users.findFirst({
-      where: { id: String(userId), isDeleted: false },
+      where: { id: key, isDeleted: false },
       include: { roles: true },
     });
 
     if (!dbUser) return [];
 
-    if (!isRbacReadV2Enabled()) {
-      return dbUser.roles ? [dbUser.roles] : [];
+    const fallbackRoles = dbUser.roles ? [dbUser.roles] : [];
+    let resolvedRoles: Array<Prisma.rolesGetPayload<object>> = fallbackRoles;
+    if (isRbacReadV2Enabled()) {
+      const roleLinks = await prisma.rbac_user_roles.findMany({
+        where: { userId: dbUser.id },
+        include: { role: true },
+      });
+
+      const roles = roleLinks.map((link) => link.role).filter(Boolean);
+      if (roles.length > 0) {
+        resolvedRoles = roles;
+      }
     }
 
-    const roleLinks = await prisma.rbac_user_roles.findMany({
-      where: { userId: dbUser.id },
-      include: { role: true },
+    userRolesCache.set(key, {
+      expiresAt: Date.now() + PERMISSION_CODES_TTL_MS,
+      roles: resolvedRoles,
     });
-
-    const roles = roleLinks.map((link) => link.role).filter(Boolean);
-    if (roles.length > 0) {
-      return roles;
-    }
-
-    return dbUser.roles ? [dbUser.roles] : [];
+    return resolvedRoles;
   },
 
   async getUserPermissionCodes(userId: string) {
@@ -424,6 +440,7 @@ export const RbacRoleService = {
         skipDuplicates: true,
       }),
     ]);
+    clearPermissionCodesCache();
   },
 
   async getRoleDataScope(roleId: string, module: string) {
@@ -460,5 +477,6 @@ export const RbacRoleService = {
         isDeleted: false,
       },
     });
+    clearDataScopeCache();
   },
 };

@@ -30,9 +30,17 @@ const dashboardStatsCache = new Map<
   string,
   { expiresAt: number; value: DashboardStatsResult }
 >();
+const dashboardIssueDistributionCache = new Map<
+  string,
+  { expiresAt: number; value: DashboardChartItem[] }
+>();
 const dashboardTrendCache = new Map<
   string,
   { expiresAt: number; value: DashboardChartItem[] }
+>();
+const inspectionDashboardInFlight = new Map<
+  string,
+  ReturnType<typeof InspectionService.getStatsForDashboard>
 >();
 
 /**
@@ -80,6 +88,48 @@ function setCachedDashboardStats(
   });
 }
 
+function getCachedIssueDistribution(cacheKey: string) {
+  const cached = dashboardIssueDistributionCache.get(cacheKey);
+  if (!cached) return null;
+  if (cached.expiresAt <= Date.now()) {
+    dashboardIssueDistributionCache.delete(cacheKey);
+    return null;
+  }
+  return cached.value;
+}
+
+function setCachedIssueDistribution(
+  cacheKey: string,
+  value: DashboardChartItem[],
+) {
+  dashboardIssueDistributionCache.set(cacheKey, {
+    expiresAt: Date.now() + DASHBOARD_STATS_CACHE_TTL_MS,
+    value,
+  });
+}
+
+async function fetchInspectionDashboardStats(
+  cacheKey: string,
+  params: { weekStart: Date; yearStart: Date },
+  access: AnalyticsAccessContext,
+) {
+  const existing = inspectionDashboardInFlight.get(cacheKey);
+  if (existing !== undefined) return existing;
+
+  const request = InspectionService.getStatsForDashboard(params, access)
+    .then((stats) => {
+      if (Array.isArray(stats?.issueDistribution)) {
+        setCachedIssueDistribution(cacheKey, stats.issueDistribution);
+      }
+      return stats;
+    })
+    .finally(() => {
+      inspectionDashboardInFlight.delete(cacheKey);
+    });
+  inspectionDashboardInFlight.set(cacheKey, request);
+  return request;
+}
+
 function getCachedDashboardTrend(cacheKey: string) {
   const cached = dashboardTrendCache.get(cacheKey);
   if (!cached) return null;
@@ -103,6 +153,7 @@ function setCachedDashboardTrend(
 export const DashboardService = {
   invalidateStatsCache() {
     dashboardStatsCache.clear();
+    dashboardIssueDistributionCache.clear();
     dashboardTrendCache.clear();
   },
 
@@ -149,7 +200,8 @@ export const DashboardService = {
               { weekStart, yearStart },
               access,
             ),
-            InspectionService.getStatsForDashboard(
+            fetchInspectionDashboardStats(
+              cacheKey,
               { weekStart, yearStart },
               access,
             ),
@@ -321,8 +373,15 @@ export const DashboardService = {
     access: AnalyticsAccessContext,
   ): Promise<DashboardChartItem[]> {
     try {
-      requireAnalyticsUser(access);
-      const stats = await InspectionService.getStatsForDashboard(
+      const user = requireAnalyticsUser(access);
+      const cacheKey = buildDashboardStatsCacheKey(user.userId);
+      const cached = getCachedIssueDistribution(cacheKey);
+      if (cached) {
+        return cached;
+      }
+
+      const stats = await fetchInspectionDashboardStats(
+        cacheKey,
         {
           weekStart: getStartOfWeek(),
           yearStart: getStartOfYear(),
