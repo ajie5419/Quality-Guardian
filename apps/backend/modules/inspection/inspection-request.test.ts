@@ -3,6 +3,7 @@ import { InspectionRecordCreateService } from '~/modules/inspection/inspection-r
 
 import {
   buildInspectionRecordFromRequest,
+  buildInspectionRequestNo,
   INCOMING_INSPECTION_PROCESS_NAME,
 } from './inspection-request';
 
@@ -18,6 +19,24 @@ describe('inspection request helpers', () => {
     vi.mocked(InspectionRecordCreateService.create).mockResolvedValue({
       id: 'inspection-1',
     } as never);
+  });
+
+  it('uses the Shanghai business date at the New Year boundary', () => {
+    expect(
+      buildInspectionRequestNo({
+        count: 0,
+        now: new Date('2026-12-31T16:00:00.000Z'),
+      }),
+    ).toBe('IR-20270101-0001');
+  });
+
+  it('keeps the same business date before the New Year boundary', () => {
+    expect(
+      buildInspectionRequestNo({
+        count: 3,
+        now: new Date('2026-12-31T15:59:59.999Z'),
+      }),
+    ).toBe('IR-20261231-0004');
   });
 
   it('keeps incoming requests as incoming records when process relation is missing', async () => {

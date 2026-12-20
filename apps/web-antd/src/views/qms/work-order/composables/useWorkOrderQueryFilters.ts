@@ -57,12 +57,18 @@ export function useWorkOrderQueryFilters() {
 
   function buildQueryParams(formValues: WorkOrderSearchFormValues = {}) {
     const { productName, ...rest } = formValues;
+    const dateParams =
+      currentDateMode.value === 'year'
+        ? {}
+        : {
+            startDate: dateRange.value.startDate,
+            endDate: dateRange.value.endDate,
+          };
     return {
       ...rest,
       granularity: currentDateMode.value,
       productName: productName?.trim() || undefined,
-      startDate: dateRange.value.startDate,
-      endDate: dateRange.value.endDate,
+      ...dateParams,
       year: currentYear.value,
     };
   }

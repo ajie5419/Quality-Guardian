@@ -4,6 +4,7 @@ import type { InspectionRequestRecordLike } from '@qgs/shared';
 import {
   buildInspectionRecordPayloadCore as buildInspectionRecordPayloadCoreRule,
   buildInspectionRequestNo as buildInspectionRequestNoRule,
+  getInspectionRequestBusinessDatePart,
   INSPECTION_REQUEST_STATUS,
   isInspectionRequestAssemblyProcess,
   mapInspectionRequestRecord as mapInspectionRequestRecordRule,
@@ -129,7 +130,7 @@ export async function generateInspectionRequestNo(
   client: Pick<PrismaClient, 'qms_inspection_requests'>,
   now = new Date(),
 ) {
-  const datePart = now.toISOString().slice(0, 10).replaceAll('-', '');
+  const datePart = getInspectionRequestBusinessDatePart(now);
   const prefix = `IR-${datePart}`;
   const count = await client.qms_inspection_requests.count({
     where: {
