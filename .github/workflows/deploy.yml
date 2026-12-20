@@ -21,13 +21,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  prepare:
+    name: Prepare Version
     runs-on: ubuntu-latest
-    env:
-      IMAGE_REPO: ${{ secrets.ACR_REGISTRY }}/ajie5419/qms
-      ECS_USER: ${{ secrets.ECS_USER || 'root' }}
-      COMPOSE_FILE: /opt/qms/docker-compose.yml
-      HEALTH_URL: http://127.0.0.1:3000/api/status
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      display_version: ${{ steps.version.outputs.display_version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -64,33 +63,82 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "display_version=$DISPLAY_VERSION" >> "$GITHUB_OUTPUT"
 
+  build-backend:
+    name: Build & Push Backend Image
+    needs: prepare
+    if: ${{ github.event.inputs.deploy_only != 'true' }}
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_REPO: ${{ secrets.ACR_REGISTRY }}/ajie5419/qms
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Login ACR
-        if: ${{ github.event.inputs.deploy_only != 'true' }}
         run: |
           echo "${{ secrets.ACR_PASSWORD }}" | docker login "${{ secrets.ACR_REGISTRY }}" \
             --username "${{ secrets.ACR_USERNAME }}" --password-stdin
 
-      - name: Build backend image
-        if: ${{ github.event.inputs.deploy_only != 'true' }}
-        run: |
-          docker build --platform linux/amd64 \
-            -f infra/docker/Dockerfile.backend \
-            -t "$IMAGE_REPO:backend-${{ steps.version.outputs.version }}" .
+      - name: Build and push backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/Dockerfile.backend
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE_REPO }}:backend-${{ needs.prepare.outputs.version }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
 
-      - name: Build frontend image
-        if: ${{ github.event.inputs.deploy_only != 'true' }}
-        run: |
-          docker build --platform linux/amd64 \
-            -f infra/docker/Dockerfile.frontend \
-            --build-arg VITE_APP_VERSION="${{ steps.version.outputs.display_version }}" \
-            --build-arg VITE_FULFILLMENT_URL="${{ vars.VITE_FULFILLMENT_URL }}" \
-            -t "$IMAGE_REPO:frontend-${{ steps.version.outputs.version }}" .
+  build-frontend:
+    name: Build & Push Frontend Image
+    needs: prepare
+    if: ${{ github.event.inputs.deploy_only != 'true' }}
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_REPO: ${{ secrets.ACR_REGISTRY }}/ajie5419/qms
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Push images
-        if: ${{ github.event.inputs.deploy_only != 'true' }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login ACR
         run: |
-          docker push "$IMAGE_REPO:backend-${{ steps.version.outputs.version }}"
-          docker push "$IMAGE_REPO:frontend-${{ steps.version.outputs.version }}"
+          echo "${{ secrets.ACR_PASSWORD }}" | docker login "${{ secrets.ACR_REGISTRY }}" \
+            --username "${{ secrets.ACR_USERNAME }}" --password-stdin
+
+      - name: Build and push frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/Dockerfile.frontend
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            VITE_APP_VERSION=${{ needs.prepare.outputs.display_version }}
+            VITE_FULFILLMENT_URL=${{ vars.VITE_FULFILLMENT_URL }}
+          tags: ${{ env.IMAGE_REPO }}:frontend-${{ needs.prepare.outputs.version }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+  deploy:
+    name: Deploy to ECS
+    needs: [prepare, build-backend, build-frontend]
+    if: ${{ always() && needs.prepare.result == 'success' && (needs.build-backend.result == 'success' || needs.build-backend.result == 'skipped') && (needs.build-frontend.result == 'success' || needs.build-frontend.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_REPO: ${{ secrets.ACR_REGISTRY }}/ajie5419/qms
+      ECS_USER: ${{ secrets.ECS_USER || 'root' }}
+      COMPOSE_FILE: /opt/qms/docker-compose.yml
+      HEALTH_URL: http://127.0.0.1:3000/api/status
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Copy bounded release executor to ECS
         uses: appleboy/scp-action@v0.1.7
@@ -113,7 +161,7 @@ jobs:
           command_timeout: 60m
           script: |
             set -euo pipefail
-            TAG='${{ steps.version.outputs.version }}'
+            TAG='${{ needs.prepare.outputs.version }}'
             IMAGE_REPO='${{ env.IMAGE_REPO }}'
             COMPOSE_FILE='${{ env.COMPOSE_FILE }}'
             HEALTH_URL='${{ env.HEALTH_URL }}'
