@@ -48,12 +48,47 @@ it('requires complete HTTPS registration and an independently authenticated clie
   expect(() => authenticateClient(client, client.id, secret)).not.toThrow();
   for (const callback of [
     'http://localhost/api/auth/callback',
+    'http://8.141.123.254:3100/auth/callback',
     'https://gc.example.test/api/auth/callback?next=x',
     'https://gc.example.test/api/auth/callback#x',
   ]) {
     vi.stubEnv('QMS_IDENTITY_CALLBACK', callback);
     expect(loadBridgeClient).toThrow();
   }
+});
+
+it('supports comma-separated callbacks and opt-in HTTP IP+port callbacks', () => {
+  vi.stubEnv('QMS_IDENTITY_ALLOW_HTTP', '1');
+  vi.stubEnv(
+    'QMS_IDENTITY_CALLBACK',
+    'https://fulfillment.tlqms.com/auth/callback, http://8.141.123.254:3100/auth/callback',
+  );
+  const client = loadBridgeClient();
+  expect(client.callbacks).toEqual([
+    'https://fulfillment.tlqms.com/auth/callback',
+    'http://8.141.123.254:3100/auth/callback',
+  ]);
+  expect(
+    resolveClientName(
+      client,
+      client.id,
+      'https://fulfillment.tlqms.com/auth/callback',
+    ),
+  ).toBe('项目履约');
+  expect(
+    resolveClientName(
+      client,
+      client.id,
+      'http://8.141.123.254:3100/auth/callback',
+    ),
+  ).toBe('项目履约');
+  expect(
+    resolveClientName(client, client.id, 'http://evil.test/auth/callback'),
+  ).toBeNull();
+
+  // Even with HTTP opt-in, loopback callbacks remain rejected.
+  vi.stubEnv('QMS_IDENTITY_CALLBACK', 'http://127.0.0.1:3100/auth/callback');
+  expect(loadBridgeClient).toThrow();
 });
 
 it('rejects unsupported PKCE methods, malformed secrets and extra protocol fields', () => {

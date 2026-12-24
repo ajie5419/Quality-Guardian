@@ -60,6 +60,19 @@ describe('identity authorize flow', () => {
     ]) {
       expect(verifiedCallback(callback, request)).toBeNull();
     }
+
+    const httpRequest = {
+      ...request,
+      redirectUri: 'http://8.141.123.254:3100/auth/callback',
+    };
+    const httpOk = `${httpRequest.redirectUri}?code=abc&state=state-1`;
+    expect(verifiedCallback(httpOk, httpRequest)).toBe(httpOk);
+    expect(
+      verifiedCallback(
+        'http://127.0.0.1:3100/auth/callback?code=abc&state=state-1',
+        { ...request, redirectUri: 'http://127.0.0.1:3100/auth/callback' },
+      ),
+    ).toBeNull();
   });
 
   it('posts each request once per page load unless retried', async () => {
