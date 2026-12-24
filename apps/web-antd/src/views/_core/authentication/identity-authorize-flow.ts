@@ -40,8 +40,13 @@ export function verifiedCallback(
   try {
     const target = new URL(callback);
     const expected = new URL(request.redirectUri);
+    const protocolOk =
+      target.protocol === 'https:' ||
+      (target.protocol === 'http:' &&
+        target.hostname !== 'localhost' &&
+        target.hostname !== '127.0.0.1');
     if (
-      target.protocol !== 'https:' ||
+      !protocolOk ||
       target.origin !== expected.origin ||
       target.pathname !== expected.pathname ||
       target.username ||

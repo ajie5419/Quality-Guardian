@@ -37,13 +37,7 @@ function parseCallbackList(raw: string): string[] {
           url.hostname !== 'localhost' &&
           url.hostname !== '127.0.0.1')
       : url.protocol === 'https:';
-    if (
-      !protocolOk ||
-      url.username ||
-      url.password ||
-      url.hash ||
-      url.search
-    ) {
+    if (!protocolOk || url.username || url.password || url.hash || url.search) {
       throw new Error('IDENTITY_CONFIGURATION_INVALID');
     }
     if (!seen.has(validated)) {
