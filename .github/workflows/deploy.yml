@@ -89,6 +89,8 @@ jobs:
           file: infra/docker/Dockerfile.backend
           platforms: linux/amd64
           push: true
+          provenance: false
+          sbom: false
           tags: ${{ env.IMAGE_REPO }}:backend-${{ needs.prepare.outputs.version }}
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
@@ -119,6 +121,8 @@ jobs:
           file: infra/docker/Dockerfile.frontend
           platforms: linux/amd64
           push: true
+          provenance: false
+          sbom: false
           build-args: |
             VITE_APP_VERSION=${{ needs.prepare.outputs.display_version }}
             VITE_FULFILLMENT_URL=${{ vars.VITE_FULFILLMENT_URL }}
