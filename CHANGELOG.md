@@ -3,6 +3,13 @@
 - 自动派单规则可单独开启新物料审批，默认关闭。物料管理显示自动建档来源。升级需应用迁移 `20261212000400_automatic_material_approval`。
 - 历史待派单支持分批预览、确认审批和派单，可选择发送微信通知。已指派的任务保持不变。
 
+## [0.34.0](https://github.com/ajie5419/Quality-Guardian/compare/qgs-v0.33.3...qgs-v0.34.0) (2026-12-24)
+
+
+### Features
+
+* **identity-bridge:** support multiple callbacks and opt-in HTTP IP+port callback ([#181](https://github.com/ajie5419/Quality-Guardian/issues/181)) ([5409d1c](https://github.com/ajie5419/Quality-Guardian/commit/5409d1ccb408350fa621aa41ee210d2fc039c34a))
+
 ## [0.33.3](https://github.com/ajie5419/Quality-Guardian/compare/qgs-v0.33.2...qgs-v0.33.3) (2026-12-20)
 
 
