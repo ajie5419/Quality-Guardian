@@ -10,6 +10,48 @@ export interface BridgeClient {
   id: string;
   secret: string;
   callback: string;
+  callbacks: string[];
+}
+
+function allowsInsecureHttpCallback() {
+  return ['1', 'true'].includes(
+    String(process.env.QMS_IDENTITY_ALLOW_HTTP ?? '').toLowerCase(),
+  );
+}
+
+function parseCallbackList(raw: string): string[] {
+  const allowHttp = allowsInsecureHttpCallback();
+  const entries = raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (entries.length === 0) throw new Error('IDENTITY_CONFIGURATION_INVALID');
+  const seen = new Set<string>();
+  const callbacks: string[] = [];
+  for (const entry of entries) {
+    const validated = z.string().url().max(512).parse(entry);
+    const url = new URL(validated);
+    const protocolOk = allowHttp
+      ? url.protocol === 'https:' ||
+        (url.protocol === 'http:' &&
+          url.hostname !== 'localhost' &&
+          url.hostname !== '127.0.0.1')
+      : url.protocol === 'https:';
+    if (
+      !protocolOk ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      url.search
+    ) {
+      throw new Error('IDENTITY_CONFIGURATION_INVALID');
+    }
+    if (!seen.has(validated)) {
+      seen.add(validated);
+      callbacks.push(validated);
+    }
+  }
+  return callbacks;
 }
 
 export function loadBridgeClient(): BridgeClient {
@@ -17,24 +59,22 @@ export function loadBridgeClient(): BridgeClient {
     .object({
       id: z.string().min(1).max(128),
       secret: z.string().min(32).max(256),
-      callback: z.string().url().max(512),
+      callback: z.string().min(1).max(2048),
     })
     .parse({
       id: process.env.QMS_IDENTITY_CLIENT_ID,
       secret: process.env.QMS_IDENTITY_CLIENT_SECRET,
       callback: process.env.QMS_IDENTITY_CALLBACK,
     });
-  const url = new URL(value.callback);
-  if (
-    url.protocol !== 'https:' ||
-    url.username ||
-    url.password ||
-    url.hash ||
-    url.search
-  ) {
-    throw new Error('IDENTITY_CONFIGURATION_INVALID');
-  }
-  return { id: value.id, secret: value.secret, callback: value.callback };
+  const callbacks = parseCallbackList(value.callback);
+  const firstCallback = callbacks[0];
+  if (!firstCallback) throw new Error('IDENTITY_CONFIGURATION_INVALID');
+  return {
+    id: value.id,
+    secret: value.secret,
+    callback: firstCallback,
+    callbacks,
+  };
 }
 
 export function digest(value: string) {
@@ -61,13 +101,25 @@ const DEFAULT_CLIENT_NAME = '项目履约';
  * The name never comes from the caller, so a crafted link cannot relabel the
  * login page. Returns null on any mismatch.
  */
+export function matchesCallback(
+  client: Pick<BridgeClient, 'callback'> & { callbacks?: string[] },
+  redirectUri: string,
+): boolean {
+  const list = client.callbacks?.length ? client.callbacks : [client.callback];
+  let matched = false;
+  for (const registered of list) {
+    if (sameDigest(redirectUri, registered)) matched = true;
+  }
+  return matched;
+}
+
 export function resolveClientName(
-  client: Pick<BridgeClient, 'callback' | 'id'>,
+  client: Pick<BridgeClient, 'callback' | 'id'> & { callbacks?: string[] },
   clientId: string,
   redirectUri: string,
 ): null | string {
   const sameId = sameDigest(clientId, client.id);
-  const sameCallback = sameDigest(redirectUri, client.callback);
+  const sameCallback = matchesCallback(client, redirectUri);
   if (!sameId || !sameCallback) return null;
   const name = z
     .string()

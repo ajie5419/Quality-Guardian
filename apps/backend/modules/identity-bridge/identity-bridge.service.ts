@@ -8,7 +8,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { createId } from '@paralleldrive/cuid2';
 
-import { digest, rejectIdentity } from './config';
+import { digest, matchesCallback, rejectIdentity } from './config';
 
 type Database = Prisma.TransactionClient;
 const token = () => randomBytes(32).toString('base64url');
@@ -33,7 +33,7 @@ export function createIdentityBridge(
   now = () => new Date(),
 ) {
   function registered(clientId: string, redirectUri: string) {
-    if (clientId !== client.id || redirectUri !== client.callback)
+    if (clientId !== client.id || !matchesCallback(client, redirectUri))
       rejectIdentity();
   }
 
@@ -52,7 +52,7 @@ export function createIdentityBridge(
         expiresAt: new Date(now().getTime() + 60_000),
       },
     });
-    const callback = new URL(client.callback);
+    const callback = new URL(input.redirectUri);
     callback.searchParams.set('code', code);
     callback.searchParams.set('state', input.state);
     return { callback: callback.href };
